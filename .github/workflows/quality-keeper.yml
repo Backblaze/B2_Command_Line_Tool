@@ -1,0 +1,203 @@
+# QK metadata-only advisory pinned to ee55bc5fe4548a5db54e02f135bbbcceec23906e.
+# Native CI owns test/build execution; this workflow only reads metadata/reports.
+name: Quality Keeper metadata advisory
+
+# workflow_run consumes only bounded report/metadata files: no target execution,
+# no credentials during inspection beyond read-only GitHub access, and a separate
+# no-target-checkout publisher revalidates the current PR before its scoped write.
+on: # zizmor: ignore[dangerous-triggers]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_run:
+    workflows: ["Continuous Integration"]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      has_report: ${{ steps.inventory.outputs.has_report }}
+      pr_number: ${{ steps.subject.outputs.pr_number }}
+    steps:
+      - name: Check existing private QK access
+        id: access
+        env:
+          INSTALL_TOKEN: ${{ secrets.QK_INSTALL_TOKEN }}
+        run: |
+          if [ -n "$INSTALL_TOKEN" ]; then
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'ready=false' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout trusted QK
+        if: steps.access.outputs.ready == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: backblaze-labs/quality-keeper
+          ref: ee55bc5fe4548a5db54e02f135bbbcceec23906e
+          token: ${{ secrets.QK_INSTALL_TOKEN }}
+          path: .qk-tool
+          persist-credentials: false
+
+      - name: Set up trusted Python runtime
+        if: steps.access.outputs.ready == 'true'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Install trusted QK
+        if: steps.access.outputs.ready == 'true'
+        run: |
+          python -m venv "$RUNNER_TEMP/qk-env"
+          "$RUNNER_TEMP/qk-env/bin/python" -m pip install --disable-pip-version-check "$GITHUB_WORKSPACE/.qk-tool"
+
+      - name: Resolve current PR and native reports
+        if: steps.access.outputs.ready == 'true'
+        id: subject
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          "$RUNNER_TEMP/qk-env/bin/quality-keeper" advisory-subject \
+            --event-file "$GITHUB_EVENT_PATH" --repository "$GITHUB_REPOSITORY" \
+            --native-workflow 'Continuous Integration' --artifact-pattern '*coverage*' \
+            --out "$RUNNER_TEMP/qk-subject.json" --github-output
+
+      - name: Read existing native coverage artifacts
+        id: native_reports
+        if: steps.subject.outputs.should_run == 'true' && steps.subject.outputs.artifact_ids != ''
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.subject.outputs.artifact_ids }}
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.subject.outputs.run_id }}
+          path: ${{ runner.temp }}/qk-native-reports
+          merge-multiple: false
+
+      - name: Checkout metadata subject
+        if: steps.subject.outputs.should_run == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ steps.subject.outputs.source_repository }}
+          ref: ${{ steps.subject.outputs.revision }}
+          path: .qk-target
+          persist-credentials: false
+          submodules: false
+          lfs: false
+
+      - name: Inspect metadata and generated reports
+        if: steps.subject.outputs.should_run == 'true'
+        id: inventory
+        env:
+          SUBJECT_SHA: ${{ steps.subject.outputs.revision }}
+          NATIVE_RUN_ID: ${{ steps.subject.outputs.run_id }}
+          NATIVE_RUN_ATTEMPT: ${{ steps.subject.outputs.run_attempt }}
+          NATIVE_DOWNLOAD_STATUS: ${{ steps.native_reports.outcome }}
+        run: |
+          extra=()
+          if [ "$NATIVE_DOWNLOAD_STATUS" = failure ]; then
+            extra+=(--native-reports-unavailable)
+          fi
+          "$RUNNER_TEMP/qk-env/bin/quality-keeper" advisory-inventory \
+            --repo "$GITHUB_WORKSPACE/.qk-target" --repository "$GITHUB_REPOSITORY" \
+            --revision "$SUBJECT_SHA" --reports-dir "$RUNNER_TEMP/qk-native-reports" \
+            --report-run-id "$NATIVE_RUN_ID" --report-run-attempt "$NATIVE_RUN_ATTEMPT" --out "$RUNNER_TEMP/qk-advisory" \
+            --github-step-summary "${extra[@]}"
+          echo 'has_report=true' >> "$GITHUB_OUTPUT"
+
+      - name: Report unavailable setup honestly
+        if: always() && steps.inventory.outputs.has_report != 'true'
+        env:
+          SUBJECT_READY: ${{ steps.subject.outputs.should_run }}
+          INSTALL_READY: ${{ steps.access.outputs.ready }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/qk-advisory"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          reason = ('private_qk_access_unavailable' if os.environ['INSTALL_READY'] != 'true'
+                    else 'subject_superseded_or_unavailable' if os.environ['SUBJECT_READY'] == 'false'
+                    else 'advisory_setup_or_collection_unavailable')
+          message = ('## Quality Keeper — advisory unavailable\n\n'
+                     'Advisory only. Setup/collection status: `' + reason + '`.\n\n'
+                     'Testing declarations, execution and coverage are unknown for this run. '
+                     'No target tests, builds or seeders were run by this advisory. '
+                     'Native CI remains responsible for execution. Fork and Dependabot PR events '
+                     'may lack private QK access; a native CI completion can report after this '
+                     'workflow exists on the default branch.\n')
+          output = Path(os.environ['RUNNER_TEMP']) / 'qk-advisory'
+          (output / 'advisory.md').write_text(message)
+          (output / 'status.json').write_text(json.dumps({'status': 'unavailable', 'reason': reason}))
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as stream:
+              stream.write(message)
+          PY
+
+      - name: Preserve advisory outputs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qk-metadata-advisory
+          path: ${{ runner.temp }}/qk-advisory/
+          if-no-files-found: warn
+          retention-days: 14
+
+  publish:
+    # Fork PR tokens are read-only. The trusted workflow_run path may publish
+    # later; neither path checks out target code in this write-capable job.
+    if: >-
+      needs.inspect.outputs.has_report == 'true' &&
+      (github.event_name == 'workflow_run' ||
+       (github.event.pull_request.head.repo.full_name == github.repository &&
+        github.actor != 'dependabot[bot]'))
+    needs: inspect
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+    concurrency:
+      group: qk-metadata-comment-${{ github.repository }}-${{ needs.inspect.outputs.pr_number }}
+      cancel-in-progress: false
+    steps:
+      - name: Checkout trusted publisher
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: backblaze-labs/quality-keeper
+          ref: ee55bc5fe4548a5db54e02f135bbbcceec23906e
+          token: ${{ secrets.QK_INSTALL_TOKEN }}
+          path: .qk-tool
+          persist-credentials: false
+
+      - name: Set up trusted publisher runtime
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Install trusted publisher
+        run: |
+          python -m venv "$RUNNER_TEMP/qk-env"
+          "$RUNNER_TEMP/qk-env/bin/python" -m pip install --disable-pip-version-check "$GITHUB_WORKSPACE/.qk-tool"
+
+      - name: Download generated advisory only
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: qk-metadata-advisory
+          path: ${{ runner.temp }}/qk-advisory
+
+      - name: Publish scoped advisory for the current PR revision
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ needs.inspect.outputs.pr_number }}
+        run: |
+          "$RUNNER_TEMP/qk-env/bin/quality-keeper" advisory-comment --report "$RUNNER_TEMP/qk-advisory/advisory.json" \
+            --repository "$GITHUB_REPOSITORY" --pr-number "$PR_NUMBER"
