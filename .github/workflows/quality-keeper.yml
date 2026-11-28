@@ -1,4 +1,4 @@
-# QK metadata-only advisory pinned to ee55bc5fe4548a5db54e02f135bbbcceec23906e.
+# QK metadata-only advisory pinned to 7016c26998f062c7fcea258222e0abb2656fba3b.
 # Native CI owns test/build execution; this workflow only reads metadata/reports.
 name: Quality Keeper metadata advisory
 
@@ -42,7 +42,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: backblaze-labs/quality-keeper
-          ref: ee55bc5fe4548a5db54e02f135bbbcceec23906e
+          ref: 7016c26998f062c7fcea258222e0abb2656fba3b
           token: ${{ secrets.QK_INSTALL_TOKEN }}
           path: .qk-tool
           persist-credentials: false
@@ -55,9 +55,12 @@ jobs:
 
       - name: Install trusted QK
         if: steps.access.outputs.ready == 'true'
+        env:
+          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/qk-env
+          UV_PYTHON_DOWNLOADS: never
         run: |
-          python -m venv "$RUNNER_TEMP/qk-env"
-          "$RUNNER_TEMP/qk-env/bin/python" -m pip install --disable-pip-version-check "$GITHUB_WORKSPACE/.qk-tool"
+          python -m pip install --disable-pip-version-check uv==0.13.6
+          uv sync --frozen --no-dev --project "$GITHUB_WORKSPACE/.qk-tool" --python "$(command -v python)"
 
       - name: Resolve current PR and native reports
         if: steps.access.outputs.ready == 'true'
@@ -173,7 +176,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: backblaze-labs/quality-keeper
-          ref: ee55bc5fe4548a5db54e02f135bbbcceec23906e
+          ref: 7016c26998f062c7fcea258222e0abb2656fba3b
           token: ${{ secrets.QK_INSTALL_TOKEN }}
           path: .qk-tool
           persist-credentials: false
@@ -184,9 +187,12 @@ jobs:
           python-version: '3.12'
 
       - name: Install trusted publisher
+        env:
+          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/qk-env
+          UV_PYTHON_DOWNLOADS: never
         run: |
-          python -m venv "$RUNNER_TEMP/qk-env"
-          "$RUNNER_TEMP/qk-env/bin/python" -m pip install --disable-pip-version-check "$GITHUB_WORKSPACE/.qk-tool"
+          python -m pip install --disable-pip-version-check uv==0.13.6
+          uv sync --frozen --no-dev --project "$GITHUB_WORKSPACE/.qk-tool" --python "$(command -v python)"
 
       - name: Download generated advisory only
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
