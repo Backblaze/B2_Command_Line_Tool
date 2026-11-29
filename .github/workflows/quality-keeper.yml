@@ -1,4 +1,4 @@
-# QK metadata-only advisory pinned to fd753c9a81a7926e98630fa7f858a2a9f0e5e0df.
+# QK metadata-only advisory pinned to 4e6ee35f0855dde439b6f8acd9adc51f323e8812.
 # Native CI owns test/build execution; this workflow only reads metadata/reports.
 name: Quality Keeper metadata advisory
 
@@ -42,7 +42,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: backblaze-labs/quality-keeper
-          ref: fd753c9a81a7926e98630fa7f858a2a9f0e5e0df
+          ref: 4e6ee35f0855dde439b6f8acd9adc51f323e8812
           token: ${{ secrets.QK_INSTALL_TOKEN }}
           path: .qk-tool
           persist-credentials: false
@@ -177,7 +177,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: backblaze-labs/quality-keeper
-          ref: fd753c9a81a7926e98630fa7f858a2a9f0e5e0df
+          ref: 4e6ee35f0855dde439b6f8acd9adc51f323e8812
           token: ${{ secrets.QK_INSTALL_TOKEN }}
           path: .qk-tool
           persist-credentials: false
