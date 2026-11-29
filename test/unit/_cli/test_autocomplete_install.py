@@ -434,6 +434,7 @@ def test_force_enable_backup_is_owner_only(tmp_path, monkeypatch, mode, umask):
     backups = list(tmp_path.glob('rc.*.bak'))
     assert len(backups) == 1, f'expected exactly one backup, found {backups}'
     assert stat.S_IMODE(backups[0].stat().st_mode) == 0o600
+    assert backups[0].read_text() == '# existing content\n'
 
 
 @skip_on_windows

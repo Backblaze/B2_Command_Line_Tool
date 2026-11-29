@@ -14,10 +14,12 @@
 
 from __future__ import annotations
 
+import argparse
 import contextlib
 import io
 import os
 import pathlib
+import pickle
 import pickletools
 import subprocess
 import sys
@@ -396,3 +398,39 @@ def test_os_fdopen_shim_does_not_recurse(autocomplete_runner):
         if read_fd is not None:
             os.close(read_fd)
         os.close(pipe_write)
+
+
+def test_cached_parser_restores_suppress_identity(monkeypatch, tmp_path):
+    """argparse compares SUPPRESS by identity, which a pickle round trip loses."""
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--hidden', default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+    sub = parser.add_subparsers().add_parser('cmd')
+    sub.add_argument('--nested', default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+
+    class Tracker(autocomplete_cache.StateTracker):
+        def current_state_identifier(self):
+            return 'id'
+
+    class Store(autocomplete_cache.PickleStore):
+        def get_pickle(self, identifier):
+            return pickle.dumps(parser)
+
+        def set_pickle(self, identifier, data):
+            pass
+
+    seen = []
+    monkeypatch.setenv('_ARGCOMPLETE', '1')
+    monkeypatch.setattr(argcomplete, 'autocomplete', lambda p, **kwargs: seen.append(p))
+
+    autocomplete_cache.AutocompleteCache(tracker=Tracker(), store=Store()).autocomplete_from_cache(
+        raise_exc=True
+    )
+
+    (restored,) = seen
+    restored_sub = next(
+        a for a in restored._actions if isinstance(a, argparse._SubParsersAction)
+    ).choices['cmd']
+    for p in (restored, restored_sub):
+        action = next(a for a in p._actions if a.dest in ('hidden', 'nested'))
+        assert action.default is argparse.SUPPRESS
+        assert action.help is argparse.SUPPRESS
