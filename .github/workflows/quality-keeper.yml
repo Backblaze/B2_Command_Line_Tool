@@ -1,4 +1,4 @@
-# QK metadata-only advisory pinned to 7016c26998f062c7fcea258222e0abb2656fba3b.
+# QK metadata-only advisory pinned to fd753c9a81a7926e98630fa7f858a2a9f0e5e0df.
 # Native CI owns test/build execution; this workflow only reads metadata/reports.
 name: Quality Keeper metadata advisory
 
@@ -42,7 +42,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: backblaze-labs/quality-keeper
-          ref: 7016c26998f062c7fcea258222e0abb2656fba3b
+          ref: fd753c9a81a7926e98630fa7f858a2a9f0e5e0df
           token: ${{ secrets.QK_INSTALL_TOKEN }}
           path: .qk-tool
           persist-credentials: false
@@ -82,8 +82,9 @@ jobs:
           artifact-ids: ${{ steps.subject.outputs.artifact_ids }}
           github-token: ${{ github.token }}
           run-id: ${{ steps.subject.outputs.run_id }}
-          path: ${{ runner.temp }}/qk-native-reports
+          path: ${{ runner.temp }}/qk-native-archives
           merge-multiple: false
+          skip-decompress: true
 
       - name: Checkout metadata subject
         if: steps.subject.outputs.should_run == 'true'
@@ -100,9 +101,8 @@ jobs:
         if: steps.subject.outputs.should_run == 'true'
         id: inventory
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           SUBJECT_SHA: ${{ steps.subject.outputs.revision }}
-          NATIVE_RUN_ID: ${{ steps.subject.outputs.run_id }}
-          NATIVE_RUN_ATTEMPT: ${{ steps.subject.outputs.run_attempt }}
           NATIVE_DOWNLOAD_STATUS: ${{ steps.native_reports.outcome }}
         run: |
           extra=()
@@ -111,8 +111,9 @@ jobs:
           fi
           "$RUNNER_TEMP/qk-env/bin/quality-keeper" advisory-inventory \
             --repo "$GITHUB_WORKSPACE/.qk-target" --repository "$GITHUB_REPOSITORY" \
-            --revision "$SUBJECT_SHA" --reports-dir "$RUNNER_TEMP/qk-native-reports" \
-            --report-run-id "$NATIVE_RUN_ID" --report-run-attempt "$NATIVE_RUN_ATTEMPT" --out "$RUNNER_TEMP/qk-advisory" \
+            --revision "$SUBJECT_SHA" --archives-dir "$RUNNER_TEMP/qk-native-archives" \
+            --native-context "$RUNNER_TEMP/qk-subject.json" --verify-native-provider \
+            --out "$RUNNER_TEMP/qk-advisory" \
             --github-step-summary "${extra[@]}"
           echo 'has_report=true' >> "$GITHUB_OUTPUT"
 
@@ -176,7 +177,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: backblaze-labs/quality-keeper
-          ref: 7016c26998f062c7fcea258222e0abb2656fba3b
+          ref: fd753c9a81a7926e98630fa7f858a2a9f0e5e0df
           token: ${{ secrets.QK_INSTALL_TOKEN }}
           path: .qk-tool
           persist-credentials: false
