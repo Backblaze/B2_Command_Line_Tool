@@ -112,6 +112,12 @@ def test_help_in_non_utf8_terminal(command_name: str, monkeypatch):
         ('999999999', 999999999000),
         ('1000000000', 1000000000000),
         ('999999999.5', 999999999500),
+        # float(s) * 1000 is inexact here and must not truncate to ...004 / ...000
+        ('1.005', 1005),
+        ('1080000000.001', 1080000000001),
+        # values beyond the year-9999 seconds range are milliseconds / microseconds
+        ('1367900664142', 1367900664142),
+        ('1367900664142000', 1367900664142),
     ],
 )
 def test_parse_millis_from_float_timestamp(timestamp, expected_millis):
