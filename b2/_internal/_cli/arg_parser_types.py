@@ -10,12 +10,11 @@
 
 import argparse
 import functools
+import math
 import re
+from decimal import ROUND_HALF_UP, Decimal
 
-import arrow
 from b2sdk.v3 import RetentionPeriod
-
-_arrow_version = tuple(int(p) for p in arrow.__version__.split('.'))
 
 
 def parse_comma_separated_list(s):
@@ -29,11 +28,10 @@ def parse_millis_from_float_timestamp(s):
     """
     Parse timestamp, e.g. 1367900664 or 1367900664.152
     """
-    parsed = arrow.get(float(s))
-    if _arrow_version < (1, 0, 0):
-        return int(parsed.format('XSSS'))
-    else:
-        return int(parsed.float_timestamp * 1000)
+    if not math.isfinite(float(s)):  # also raises ValueError for non-numeric input
+        raise ValueError(f'invalid timestamp: {s!r}')
+    # Scale the decimal string, not a float: float * 1000 truncates e.g. 1.005 to 1004.
+    return int((Decimal(s) * 1000).to_integral_value(rounding=ROUND_HALF_UP))
 
 
 def parse_range(s):
