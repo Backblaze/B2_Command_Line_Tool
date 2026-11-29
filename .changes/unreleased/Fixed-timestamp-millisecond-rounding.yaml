@@ -1,3 +1,0 @@
-kind: Fixed
-body: Stop timestamp arguments with a fractional part from losing one millisecond to float truncation.
-time: 2026-11-29T10:00:00-06:00
