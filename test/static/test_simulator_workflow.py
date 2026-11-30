@@ -437,3 +437,11 @@ def test_the_simulator_helper_accepts_a_windows_line_ending_from_python(fake_sim
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert Path((state / 'env').read_text()).read_text() == 'PUBLIC ROOTS\nLOOPBACK CERT\n'
+
+
+def test_the_sample_file_is_read_and_written_as_utf8():
+    # The Windows bundle job runs under a non-UTF-8 ANSI code page, and README.md contains non-ASCII text.
+    conftest = (ROOT / 'test/integration/conftest.py').read_text(encoding='utf-8')
+    assert "(ROOT_PATH / 'README.md').read_text(encoding='utf-8'), encoding='utf-8'" in conftest
+    tests = (ROOT / 'test/integration/test_b2_command_line.py').read_text(encoding='utf-8')
+    assert '.read_text()' not in tests

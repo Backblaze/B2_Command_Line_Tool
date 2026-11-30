@@ -298,7 +298,9 @@ def sample_filepath():
     """Copy the README.md file to /tmp so that docker tests can access it"""
     tmp_readme = pathlib.Path(TEMPDIR) / 'README.md'
     if not tmp_readme.exists():
-        tmp_readme.write_text((ROOT_PATH / 'README.md').read_text())
+        tmp_readme.write_text(
+            (ROOT_PATH / 'README.md').read_text(encoding='utf-8'), encoding='utf-8'
+        )
     return tmp_readme
 
 

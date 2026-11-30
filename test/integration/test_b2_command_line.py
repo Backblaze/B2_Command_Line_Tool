@@ -297,13 +297,13 @@ def test_download(b2_tool, persistent_bucket, sample_filepath, uploaded_sample_f
             str(output_a),
         ]
     )
-    assert output_a.read_text() == sample_filepath.read_text()
+    assert output_a.read_text(encoding='utf-8') == sample_filepath.read_text(encoding='utf-8')
 
     output_b = tmp_path / 'b'
     b2_tool.should_succeed(
         ['file', 'download', '--quiet', f"b2id://{uploaded_sample_file['fileId']}", str(output_b)]
     )
-    assert output_b.read_text() == sample_filepath.read_text()
+    assert output_b.read_text(encoding='utf-8') == sample_filepath.read_text(encoding='utf-8')
 
 
 def test_download__period_in_bucket_name(
@@ -322,7 +322,7 @@ def test_download__period_in_bucket_name(
     b2_tool.should_succeed(
         ['file', 'download', '--quiet', f'b2://{bucket_name}/kitten.jpg', str(output)]
     )
-    assert output.read_text() == sample_filepath.read_text()
+    assert output.read_text(encoding='utf-8') == sample_filepath.read_text(encoding='utf-8')
 
 
 def test_basic(b2_tool, persistent_bucket, sample_file, tmp_path, b2_uri_args, apiver_int):
@@ -3713,24 +3713,18 @@ def test_upload_unbound_stream__redirect_operator(
 def test_download_file_stdout(
     b2_tool, persistent_bucket, sample_filepath, tmp_path, uploaded_sample_file
 ):
-    assert (
-        b2_tool.should_succeed(
-            [
-                'file',
-                'download',
-                '--quiet',
-                f"b2://{persistent_bucket.bucket_name}/{uploaded_sample_file['fileName']}",
-                '-',
-            ],
-        )
-        == sample_filepath.read_text()
-    )
-    assert (
-        b2_tool.should_succeed(
-            ['file', 'download', '--quiet', f"b2id://{uploaded_sample_file['fileId']}", '-'],
-        )
-        == sample_filepath.read_text()
-    )
+    assert b2_tool.should_succeed(
+        [
+            'file',
+            'download',
+            '--quiet',
+            f"b2://{persistent_bucket.bucket_name}/{uploaded_sample_file['fileName']}",
+            '-',
+        ],
+    ) == sample_filepath.read_text(encoding='utf-8')
+    assert b2_tool.should_succeed(
+        ['file', 'download', '--quiet', f"b2id://{uploaded_sample_file['fileId']}", '-'],
+    ) == sample_filepath.read_text(encoding='utf-8')
 
 
 def test_download_file_to_directory(
@@ -3742,7 +3736,7 @@ def test_download_file_to_directory(
     (target_directory / persistent_bucket.subfolder).mkdir()
     filename_as_path = pathlib.Path(uploaded_sample_file['fileName'])
 
-    sample_file_content = sample_filepath.read_text()
+    sample_file_content = sample_filepath.read_text(encoding='utf-8')
     b2_tool.should_succeed(
         [
             'file',
@@ -3754,8 +3748,8 @@ def test_download_file_to_directory(
     )
     downloaded_file = target_directory / filename_as_path
     assert (
-        downloaded_file.read_text() == sample_file_content
-    ), f'{downloaded_file}, {downloaded_file.read_text()}, {sample_file_content}'
+        downloaded_file.read_text(encoding='utf-8') == sample_file_content
+    ), f'{downloaded_file}, {downloaded_file.read_text(encoding='utf-8')}, {sample_file_content}'
 
     b2_tool.should_succeed(
         [
@@ -3774,25 +3768,21 @@ def test_download_file_to_directory(
     ]
     assert len(new_files) == 1, f'{new_files}'
     assert (
-        new_files[0].read_text() == sample_file_content
-    ), f'{new_files}, {new_files[0].read_text()}, {sample_file_content}'
+        new_files[0].read_text(encoding='utf-8') == sample_file_content
+    ), f'{new_files}, {new_files[0].read_text(encoding='utf-8')}, {sample_file_content}'
 
 
 def test_cat(b2_tool, persistent_bucket, sample_filepath, tmp_path, uploaded_sample_file):
-    assert (
-        b2_tool.should_succeed(
-            [
-                'file',
-                'cat',
-                f"b2://{persistent_bucket.bucket_name}/{uploaded_sample_file['fileName']}",
-            ],
-        )
-        == sample_filepath.read_text()
-    )
-    assert (
-        b2_tool.should_succeed(['file', 'cat', f"b2id://{uploaded_sample_file['fileId']}"])
-        == sample_filepath.read_text()
-    )
+    assert b2_tool.should_succeed(
+        [
+            'file',
+            'cat',
+            f"b2://{persistent_bucket.bucket_name}/{uploaded_sample_file['fileName']}",
+        ],
+    ) == sample_filepath.read_text(encoding='utf-8')
+    assert b2_tool.should_succeed(
+        ['file', 'cat', f"b2id://{uploaded_sample_file['fileId']}"]
+    ) == sample_filepath.read_text(encoding='utf-8')
 
 
 def test_header_arguments(b2_tool, persistent_bucket, sample_filepath, tmp_path):
