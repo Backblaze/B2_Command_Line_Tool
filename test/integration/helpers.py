@@ -224,6 +224,12 @@ class CommandLine:
     @classmethod
     def prepare_env(self, additional_env: dict | None = None):
         environ['PYTHONIOENCODING'] = 'utf-8'
+        # On Windows the frozen bundle encodes text stdout with the locale code
+        # page, so `file cat` / `file download -` of a UTF-8 file (e.g. the em dash
+        # in README.md) corrupts non-ASCII bytes when stdout is a pipe. Force UTF-8
+        # mode for the subprocess so stdout is UTF-8 regardless of locale.
+        # (Downloading to a file is byte-exact and already passes.)
+        environ['PYTHONUTF8'] = '1'
         env = environ.copy()
         env.update(additional_env or {})
         return env
