@@ -1,3 +1,3 @@
 kind: Infrastructure
-body: Read and write the integration-test sample file as UTF-8 so the Windows bundle job compares non-ASCII README content correctly.
+body: Run the integration-test CLI subprocess in Python UTF-8 mode so the Windows bundle job reads non-ASCII `file cat` / `download -` output from the pipe correctly, and read the sample file as UTF-8.
 time: 2026-11-30T12:00:00Z
