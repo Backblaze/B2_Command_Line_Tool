@@ -3749,7 +3749,7 @@ def test_download_file_to_directory(
     downloaded_file = target_directory / filename_as_path
     assert (
         downloaded_file.read_text(encoding='utf-8') == sample_file_content
-    ), f'{downloaded_file}, {downloaded_file.read_text(encoding='utf-8')}, {sample_file_content}'
+    ), f'{downloaded_file}, {downloaded_file.read_text(encoding="utf-8")}, {sample_file_content}'
 
     b2_tool.should_succeed(
         [
@@ -3769,7 +3769,7 @@ def test_download_file_to_directory(
     assert len(new_files) == 1, f'{new_files}'
     assert (
         new_files[0].read_text(encoding='utf-8') == sample_file_content
-    ), f'{new_files}, {new_files[0].read_text(encoding='utf-8')}, {sample_file_content}'
+    ), f'{new_files}, {new_files[0].read_text(encoding="utf-8")}, {sample_file_content}'
 
 
 def test_cat(b2_tool, persistent_bucket, sample_filepath, tmp_path, uploaded_sample_file):
