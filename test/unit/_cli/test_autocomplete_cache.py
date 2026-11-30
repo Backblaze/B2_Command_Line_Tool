@@ -19,7 +19,6 @@ import contextlib
 import io
 import os
 import pathlib
-import pickle
 import pickletools
 import subprocess
 import sys
