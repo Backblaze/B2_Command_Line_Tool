@@ -76,7 +76,11 @@ def test_all_publication_jobs_wait_for_the_release_gate():
 
 def test_bundle_signing_and_docker_publication_settings_are_preserved():
     windows = job('deploy-windows-bundle')
-    assert re.search(r'uses: digicert/ssm-code-signing@[0-9a-f]{40}', windows)
+    smtools = windows.split('        id: smtools\n', 1)[1].split('      - name:', 1)[0]
+    assert 'https://demo.one.digicert.com/signingmanager/api-ui/v1/releases/noauth/' in smtools
+    assert "$signature.Status -ne 'Valid'" in smtools
+    assert "-ne 'DigiCert, Inc.'" in smtools
+    assert '$env:GITHUB_PATH' in smtools
     assert (
         "uv run nox -vs sign -- '${{ secrets.SM_KEYPAIR_ALIAS }}' '${{ secrets.SM_CERT_FINGERPRINT }}'"
         in windows
@@ -190,6 +194,7 @@ def test_replaced_actions_stay_replaced_and_docker_build_pins_match():
             'codespell-project/actions-codespell',
             'peter-evans/dockerhub-description',
             'deadsnakes/action',
+            'digicert/ssm-code-signing',
         ):
             assert not any(action.startswith(name + '@') for action in actions)
         docker = [action for action in actions if action.startswith('docker/build-push-action@')]
