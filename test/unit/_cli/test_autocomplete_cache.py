@@ -400,12 +400,26 @@ def test_os_fdopen_shim_does_not_recurse(autocomplete_runner):
         os.close(pipe_write)
 
 
-def test_cached_parser_restores_suppress_identity(monkeypatch, tmp_path):
+def test_cached_parser_restores_suppress_identity(monkeypatch):
     """argparse compares SUPPRESS by identity, which a pickle round trip loses."""
     parser = argparse.ArgumentParser()
     parser.add_argument('--hidden', default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     sub = parser.add_subparsers().add_parser('cmd')
     sub.add_argument('--nested', default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+
+    # A real parser can't be pickled (local functions), so simulate what unpickling does:
+    # an equal but distinct string object in place of argparse.SUPPRESS.
+    def equal_copy():
+        copy = ''.join(list(argparse.SUPPRESS))
+        assert copy == argparse.SUPPRESS and copy is not argparse.SUPPRESS
+        return copy
+
+    def option(p, dest):
+        return next(a for a in p._actions if a.dest == dest)
+
+    for p, dest in ((parser, 'hidden'), (sub, 'nested')):
+        option(p, dest).default = equal_copy()
+        option(p, dest).help = equal_copy()
 
     class Tracker(autocomplete_cache.StateTracker):
         def current_state_identifier(self):
@@ -413,7 +427,7 @@ def test_cached_parser_restores_suppress_identity(monkeypatch, tmp_path):
 
     class Store(autocomplete_cache.PickleStore):
         def get_pickle(self, identifier):
-            return pickle.dumps(parser)
+            return b'unused'
 
         def set_pickle(self, identifier, data):
             pass
@@ -422,15 +436,11 @@ def test_cached_parser_restores_suppress_identity(monkeypatch, tmp_path):
     monkeypatch.setenv('_ARGCOMPLETE', '1')
     monkeypatch.setattr(argcomplete, 'autocomplete', lambda p, **kwargs: seen.append(p))
 
-    autocomplete_cache.AutocompleteCache(tracker=Tracker(), store=Store()).autocomplete_from_cache(
-        raise_exc=True
-    )
+    autocomplete_cache.AutocompleteCache(
+        tracker=Tracker(), store=Store(), unpickle=lambda data: parser
+    ).autocomplete_from_cache(raise_exc=True)
 
-    (restored,) = seen
-    restored_sub = next(
-        a for a in restored._actions if isinstance(a, argparse._SubParsersAction)
-    ).choices['cmd']
-    for p in (restored, restored_sub):
-        action = next(a for a in p._actions if a.dest in ('hidden', 'nested'))
-        assert action.default is argparse.SUPPRESS
-        assert action.help is argparse.SUPPRESS
+    assert seen == [parser]
+    for p, dest in ((parser, 'hidden'), (sub, 'nested')):
+        assert option(p, dest).default is argparse.SUPPRESS
+        assert option(p, dest).help is argparse.SUPPRESS
