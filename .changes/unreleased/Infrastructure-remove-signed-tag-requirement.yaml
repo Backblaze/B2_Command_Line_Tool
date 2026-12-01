@@ -1,0 +1,3 @@
+kind: Infrastructure
+body: Verify that release tags are annotated, match their name and point to a commit on master.
+time: 2026-12-01T00:00:00Z

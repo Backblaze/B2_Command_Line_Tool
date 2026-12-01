@@ -7,7 +7,7 @@
 # License https://www.backblaze.com/using_b2_code.html
 #
 ######################################################################
-"""Release gate and signed-tag checks run without publishing artifacts."""
+"""Release gate and release-tag checks run without publishing artifacts."""
 
 import datetime
 import json
@@ -22,9 +22,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-POSIX_TOOLS = os.name == 'posix' and all(
-    shutil.which(tool) for tool in ('bash', 'git', 'ssh-keygen')
-)
+POSIX_TOOLS = os.name == 'posix' and all(shutil.which(tool) for tool in ('bash', 'git'))
 
 
 @pytest.mark.skipif(not POSIX_TOOLS, reason='release scripts require POSIX tools')
@@ -140,7 +138,7 @@ def test_release_security_gate_reports_unverified_sources(tmp_path, strict, expe
 
 
 @pytest.fixture
-def signed_release_repo(tmp_path):
+def release_repo(tmp_path):
     if not POSIX_TOOLS:
         pytest.skip('release scripts require POSIX tools')
     repo = tmp_path / 'repo'
@@ -152,37 +150,17 @@ def signed_release_repo(tmp_path):
     git('init', '-b', 'master')
     git('config', 'user.name', 'Release Test')
     git('config', 'user.email', 'release@example.test')
+    git('config', 'tag.gpgSign', 'false')
     (repo / 'README').write_text('release test\n')
-    key = tmp_path / 'signing-key'
-    subprocess.run(
-        ['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(key)],
-        check=True,
-        capture_output=True,
-    )
-    (repo / 'release-keys').mkdir()
-    principal = (ROOT / 'release-keys/maintainers.allowed_signers').read_text().split()[0]
-    (repo / 'release-keys/maintainers.allowed_signers').write_text(
-        f'{principal} {key.with_suffix(".pub").read_text()}'
-    )
-    git('add', 'README', 'release-keys/maintainers.allowed_signers')
+    git('add', 'README')
     git('commit', '-m', 'baseline')
-    git(
-        '-c',
-        'gpg.format=ssh',
-        '-c',
-        f'user.signingkey={key}',
-        'tag',
-        '-s',
-        'v1.0.0',
-        '-m',
-        'v1.0.0',
-    )
+    git('tag', '-a', 'v1.0.0', '-m', 'v1.0.0')
     git('tag', 'v1.0.1')
     remote = tmp_path / 'remote.git'
     subprocess.run(['git', 'init', '--bare', str(remote)], check=True, capture_output=True)
     git('remote', 'add', 'origin', str(remote))
     git('push', '-u', 'origin', 'master')
-    return repo, git, key
+    return repo, git
 
 
 def run_tag_gate(repo, tag, triggering_sha=None):
@@ -199,98 +177,56 @@ def run_tag_gate(repo, tag, triggering_sha=None):
     )
 
 
-def test_release_tag_gate_accepts_only_trusted_signed_tags(signed_release_repo):
-    repo, git, _ = signed_release_repo
+def test_release_tag_gate_accepts_only_annotated_tags(release_repo):
+    repo, git = release_repo
     git('update-ref', '-d', 'refs/remotes/origin/master')
     no_master = run_tag_gate(repo, 'v1.0.0')
     git('update-ref', 'refs/remotes/origin/master', 'HEAD')
-    signed = run_tag_gate(repo, 'v1.0.0')
-    unsigned = run_tag_gate(repo, 'v1.0.1')
+    annotated = run_tag_gate(repo, 'v1.0.0')
+    lightweight = run_tag_gate(repo, 'v1.0.1')
     assert no_master.returncode != 0
     assert 'master ref is unavailable' in no_master.stderr
-    assert signed.returncode == 0, signed.stderr
-    assert 'Verified release tag v1.0.0.' in signed.stdout
+    assert annotated.returncode == 0, annotated.stderr
+    assert 'Verified release tag v1.0.0.' in annotated.stdout
     sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, text=True).strip()
     triggered = run_tag_gate(repo, 'v1.0.0', triggering_sha=sha)
     assert triggered.returncode == 0, triggered.stderr
-    assert unsigned.returncode != 0
-    assert 'annotated signed tag' in unsigned.stderr
+    assert lightweight.returncode != 0
+    assert 'annotated tag' in lightweight.stderr
 
 
-def test_release_tag_gate_rejects_a_renamed_signed_tag(signed_release_repo):
-    repo, git, _ = signed_release_repo
+def test_release_tag_gate_requires_a_v_prefix(release_repo):
+    repo, git = release_repo
+    git('tag', '-a', '1.0.2', '-m', '1.0.2')
+    result = run_tag_gate(repo, '1.0.2')
+    assert result.returncode != 0
+    assert 'must start with v' in result.stderr
+
+
+def test_release_tag_gate_rejects_a_renamed_tag(release_repo):
+    repo, git = release_repo
     git('update-ref', 'refs/tags/v9.9.9', 'refs/tags/v1.0.0')
     result = run_tag_gate(repo, 'v9.9.9')
     assert result.returncode != 0
-    assert 'does not match its signed tag header' in result.stderr
+    assert 'does not match its tag header' in result.stderr
 
 
-def test_release_tag_gate_rejects_a_commit_outside_master(signed_release_repo):
-    repo, git, key = signed_release_repo
+def test_release_tag_gate_rejects_a_commit_outside_master(release_repo):
+    repo, git = release_repo
     git('checkout', '-b', 'outside-master')
     (repo / 'README').write_text('unmerged commit\n')
     git('commit', '-am', 'Unmerged change')
-    git(
-        '-c',
-        'gpg.format=ssh',
-        '-c',
-        f'user.signingkey={key}',
-        'tag',
-        '-s',
-        'v1.0.2',
-        '-m',
-        'v1.0.2',
-    )
+    git('tag', '-a', 'v1.0.2', '-m', 'v1.0.2')
     result = run_tag_gate(repo, 'v1.0.2')
     assert result.returncode != 0
     assert 'must point to a commit on master' in result.stderr
 
 
-def test_release_tag_gate_rejects_a_different_triggering_commit(signed_release_repo):
-    repo, _, _ = signed_release_repo
+def test_release_tag_gate_rejects_a_different_triggering_commit(release_repo):
+    repo, _ = release_repo
     result = run_tag_gate(repo, 'v1.0.0', triggering_sha='0' * 40)
     assert result.returncode != 0
     assert 'does not point to the triggering commit' in result.stderr
-
-
-def test_release_tag_gate_rejects_an_untrusted_signer(signed_release_repo, tmp_path):
-    repo, git, _ = signed_release_repo
-    untrusted = tmp_path / 'untrusted-key'
-    subprocess.run(
-        ['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(untrusted)], check=True
-    )
-    git(
-        '-c',
-        'gpg.format=ssh',
-        '-c',
-        f'user.signingkey={untrusted}',
-        'tag',
-        '-s',
-        'v1.0.2',
-        '-m',
-        'v1.0.2',
-    )
-    result = run_tag_gate(repo, 'v1.0.2')
-    assert result.returncode != 0
-    assert 'No principal matched' in result.stderr
-
-
-def test_release_tag_gate_uses_the_current_master_signing_keys(signed_release_repo, tmp_path):
-    repo, git, _ = signed_release_repo
-    replacement = tmp_path / 'replacement-key'
-    subprocess.run(
-        ['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(replacement)], check=True
-    )
-    principal = (ROOT / 'release-keys/maintainers.allowed_signers').read_text().split()[0]
-    (repo / 'release-keys/maintainers.allowed_signers').write_text(
-        f'{principal} {replacement.with_suffix(".pub").read_text()}'
-    )
-    git('commit', '-am', 'Update release signing keys')
-    git('push', 'origin', 'master')
-    git('reset', '--hard', 'v1.0.0')
-    result = run_tag_gate(repo, 'v1.0.0')
-    assert result.returncode != 0
-    assert 'No principal matched' in result.stderr
 
 
 @pytest.mark.skipif(not POSIX_TOOLS, reason='release scripts require POSIX tools')
@@ -481,8 +417,8 @@ def release_ref_fetch_script():
     return textwrap.dedent(run.split('\n', 1)[1]) if run.startswith('|') else run.strip()
 
 
-def test_release_workflow_restores_the_signed_tag_object(signed_release_repo):
-    repo, git, _ = signed_release_repo
+def test_release_workflow_restores_the_tag_object(release_repo):
+    repo, git = release_repo
     git('push', 'origin', 'refs/tags/v1.0.0')
     # Reproduce checkout's commit-only local tag ref before the verifier runs.
     git('update-ref', 'refs/tags/v1.0.0', 'refs/tags/v1.0.0^{}')

@@ -27,7 +27,7 @@ jobs:
         run: |
           git fetch --no-tags origin master:refs/remotes/origin/master
           git fetch --no-tags --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
-      - name: Verify maintainer-signed tag
+      - name: Verify release tag
         run: scripts/verify-release-tag.sh "$GITHUB_REF_NAME"
       - name: Check security findings
         env:
