@@ -13,6 +13,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import hashlib
+import importlib.metadata
 import itertools
 import json
 import os
@@ -39,6 +40,7 @@ from b2sdk.v3 import (
 )
 from b2sdk.v3.exception import MissingAccountData
 from b2sdk.v3.testing import IntegrationTestBase
+from packaging.version import Version
 
 from b2._internal._cli.const import (
     B2_APPLICATION_KEY_ENV_VAR,
@@ -295,13 +297,13 @@ def test_download(b2_tool, persistent_bucket, sample_filepath, uploaded_sample_f
             str(output_a),
         ]
     )
-    assert output_a.read_text() == sample_filepath.read_text()
+    assert output_a.read_text(encoding='utf-8') == sample_filepath.read_text(encoding='utf-8')
 
     output_b = tmp_path / 'b'
     b2_tool.should_succeed(
         ['file', 'download', '--quiet', f"b2id://{uploaded_sample_file['fileId']}", str(output_b)]
     )
-    assert output_b.read_text() == sample_filepath.read_text()
+    assert output_b.read_text(encoding='utf-8') == sample_filepath.read_text(encoding='utf-8')
 
 
 def test_download__period_in_bucket_name(
@@ -320,7 +322,7 @@ def test_download__period_in_bucket_name(
     b2_tool.should_succeed(
         ['file', 'download', '--quiet', f'b2://{bucket_name}/kitten.jpg', str(output)]
     )
-    assert output.read_text() == sample_filepath.read_text()
+    assert output.read_text(encoding='utf-8') == sample_filepath.read_text(encoding='utf-8')
 
 
 def test_basic(b2_tool, persistent_bucket, sample_file, tmp_path, b2_uri_args, apiver_int):
@@ -609,9 +611,11 @@ def test_debug_logs(b2_tool, is_running_on_docker, tmp_path):
             *b2_tool.get_bucket_info_args(),
         ],
     )
-    b2_tool.should_succeed(
-        ['bucket', 'delete', to_be_removed_bucket_name],
-    )
+    # Delete the bucket behind the CLI's back, so the CLI still has its id cached and each
+    # `bucket delete` below reaches b2_delete_bucket and logs the server's error. (Deleting it with
+    # the CLI would clear that cache in b2sdk > 2.13.5, and the server would never be called.)
+    b2_api = b2_tool.bucket_manager.b2_api
+    b2_api.delete_bucket(b2_api.get_bucket_by_name(to_be_removed_bucket_name))
     b2_tool.should_fail(
         ['bucket', 'delete', to_be_removed_bucket_name],
         re.compile(r'^ERROR: Bucket with id=\w* not found[^$]*$'),
@@ -861,9 +865,16 @@ class TestKeyRestrictions(IntegrationTestBase):
 
 def test_delete_bucket(b2_tool, bucket_name):
     b2_tool.should_succeed(['bucket', 'delete', bucket_name])
-    b2_tool.should_fail(
-        ['bucket', 'delete', bucket_name], re.compile(r'^ERROR: Bucket with id=\w* not found[^$]*$')
-    )
+    if Version(importlib.metadata.version('b2sdk')) > Version('2.13.5'):
+        # b2sdk clears its bucket cache after a delete (Backblaze/b2-sdk-python#696), so the
+        # name lookup fails before any delete request is sent.
+        expected = re.compile(
+            rf'^Bucket not found: {re.escape(bucket_name)}\. If you believe it exists, run `\S+ bucket list` to reset cache, then try again\.$'
+        )
+    else:
+        # Older b2sdk keeps the deleted bucket's id cached and B2 rejects that id.
+        expected = re.compile(r'^ERROR: Bucket with id=\w* not found[^$]*$')
+    b2_tool.should_fail(['bucket', 'delete', bucket_name], expected)
 
 
 def test_rapid_bucket_operations(b2_tool):
@@ -3702,24 +3713,18 @@ def test_upload_unbound_stream__redirect_operator(
 def test_download_file_stdout(
     b2_tool, persistent_bucket, sample_filepath, tmp_path, uploaded_sample_file
 ):
-    assert (
-        b2_tool.should_succeed(
-            [
-                'file',
-                'download',
-                '--quiet',
-                f"b2://{persistent_bucket.bucket_name}/{uploaded_sample_file['fileName']}",
-                '-',
-            ],
-        )
-        == sample_filepath.read_text()
-    )
-    assert (
-        b2_tool.should_succeed(
-            ['file', 'download', '--quiet', f"b2id://{uploaded_sample_file['fileId']}", '-'],
-        )
-        == sample_filepath.read_text()
-    )
+    assert b2_tool.should_succeed(
+        [
+            'file',
+            'download',
+            '--quiet',
+            f"b2://{persistent_bucket.bucket_name}/{uploaded_sample_file['fileName']}",
+            '-',
+        ],
+    ) == sample_filepath.read_text(encoding='utf-8')
+    assert b2_tool.should_succeed(
+        ['file', 'download', '--quiet', f"b2id://{uploaded_sample_file['fileId']}", '-'],
+    ) == sample_filepath.read_text(encoding='utf-8')
 
 
 def test_download_file_to_directory(
@@ -3731,7 +3736,7 @@ def test_download_file_to_directory(
     (target_directory / persistent_bucket.subfolder).mkdir()
     filename_as_path = pathlib.Path(uploaded_sample_file['fileName'])
 
-    sample_file_content = sample_filepath.read_text()
+    sample_file_content = sample_filepath.read_text(encoding='utf-8')
     b2_tool.should_succeed(
         [
             'file',
@@ -3743,8 +3748,8 @@ def test_download_file_to_directory(
     )
     downloaded_file = target_directory / filename_as_path
     assert (
-        downloaded_file.read_text() == sample_file_content
-    ), f'{downloaded_file}, {downloaded_file.read_text()}, {sample_file_content}'
+        downloaded_file.read_text(encoding='utf-8') == sample_file_content
+    ), f'{downloaded_file}, {downloaded_file.read_text(encoding="utf-8")}, {sample_file_content}'
 
     b2_tool.should_succeed(
         [
@@ -3763,25 +3768,21 @@ def test_download_file_to_directory(
     ]
     assert len(new_files) == 1, f'{new_files}'
     assert (
-        new_files[0].read_text() == sample_file_content
-    ), f'{new_files}, {new_files[0].read_text()}, {sample_file_content}'
+        new_files[0].read_text(encoding='utf-8') == sample_file_content
+    ), f'{new_files}, {new_files[0].read_text(encoding="utf-8")}, {sample_file_content}'
 
 
 def test_cat(b2_tool, persistent_bucket, sample_filepath, tmp_path, uploaded_sample_file):
-    assert (
-        b2_tool.should_succeed(
-            [
-                'file',
-                'cat',
-                f"b2://{persistent_bucket.bucket_name}/{uploaded_sample_file['fileName']}",
-            ],
-        )
-        == sample_filepath.read_text()
-    )
-    assert (
-        b2_tool.should_succeed(['file', 'cat', f"b2id://{uploaded_sample_file['fileId']}"])
-        == sample_filepath.read_text()
-    )
+    assert b2_tool.should_succeed(
+        [
+            'file',
+            'cat',
+            f"b2://{persistent_bucket.bucket_name}/{uploaded_sample_file['fileName']}",
+        ],
+    ) == sample_filepath.read_text(encoding='utf-8')
+    assert b2_tool.should_succeed(
+        ['file', 'cat', f"b2id://{uploaded_sample_file['fileId']}"]
+    ) == sample_filepath.read_text(encoding='utf-8')
 
 
 def test_header_arguments(b2_tool, persistent_bucket, sample_filepath, tmp_path):
