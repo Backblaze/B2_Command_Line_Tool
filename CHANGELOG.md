@@ -28,6 +28,7 @@ The release process and publication checks are documented in [RELEASE.md](RELEAS
 - Report the bucket ID when an application key is restricted to a deleted bucket.
 - Reject zero and negative values for sync --keep-days instead of silently accepting them.
 - Correct timestamp conversion to milliseconds for dates before September 9, 2001.
+- Round sub-millisecond timestamp values using ROUND_HALF_UP instead of truncation (1367900664.0015 becomes 1367900664002).
 - Preserve literal backslashes when updating shell completion sections and create non-executable zsh configuration files.
 - Reject file ID URIs passed as bucket names.
 - Preserve explicitly supplied common options across nested commands.
