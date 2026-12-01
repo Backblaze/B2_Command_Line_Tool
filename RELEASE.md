@@ -1,6 +1,6 @@
 # Releasing the B2 command-line tool
 
-Releases use a reviewed commit on `master` and a maintainer-signed `vX.Y.Z` tag. The tag starts
+Releases use a reviewed commit on `master` and an annotated `vX.Y.Z` tag. The tag starts
 [`.github/workflows/cd.yml`](.github/workflows/cd.yml), which builds the Python distribution,
 publishes it to PyPI, uploads the Linux and DigiCert-signed Windows bundles to GitHub Releases,
 and publishes the Docker Hub image for stable versions. The package version comes from the tag
@@ -15,11 +15,8 @@ through hatch-vcs; do not edit a version number in `pyproject.toml`.
    of `v*` tags to release maintainers. The PyPI job has `id-token: write` and no PyPI API
    token; the pinned PyPA publishing action uploads attestations with each distribution. Confirm
    this Trusted Publisher configuration before removing the old `B2_PYPI_PASSWORD` repository secret.
-2. The trusted SSH public keys for release tags are in
-   [`release-keys/maintainers.allowed_signers`](release-keys/maintainers.allowed_signers). A release
-   manager must sign with the corresponding private key. Review additions or removals of trusted
-   keys as release-security changes. The verifier reads the fetched `origin/master` key policy,
-   so a key removed there is no longer accepted when checking an older release commit.
+2. Release-tag signing is not required; whether to add a provenance control is tracked in
+   [Backblaze/blazer#605](https://github.com/Backblaze/blazer/issues/605).
    The in-workflow checks prevent mistaken releases; they cannot defend against a tag whose
    commit modifies the workflow or verifier. Environment approval and tag rules are the
    controls outside that tagged commit and must be configured before publishing.
@@ -96,22 +93,19 @@ through hatch-vcs; do not edit a version number in `pyproject.toml`.
 
 ## Tag and publish
 
-1. Fetch the merged `master` commit. Set up Git SSH signing with the private key matching an
-   in-repo trusted public key, then create and locally verify an annotated signed tag on the
+1. Fetch the merged `master` commit, then create and locally verify an annotated tag on the
    release commit:
 
    ```bash
    git fetch --no-tags origin master:refs/remotes/origin/master
-   git config gpg.format ssh
-   git config user.signingkey /path/to/maintainer-signing-key
-   git tag -s vX.Y.Z -m vX.Y.Z <merged-release-commit>
+   git tag -a vX.Y.Z -m vX.Y.Z <merged-release-commit>
    scripts/verify-release-tag.sh vX.Y.Z
    ```
 
-   The verifier checks the signature against the current `origin/master` key file and confirms the tagged commit
+   The verifier checks that the tag is annotated, its name matches, and the tagged commit
    is on `origin/master`. Do not move a published tag; release a new patch version instead.
 2. Push the tag only after the release PR and `master` CI are green. The tag-triggered workflow
-   runs signature, security and live-B2 checks **before** any publishing job. A failed gate
+   runs tag, security and live-B2 checks **before** any publishing job. A failed gate
    holds the release. Pre-release tags skip PyPI and Docker Hub publishing as in the existing workflow.
 3. Check the GitHub release assets, the PyPI project page and its attestations, the Linux and
    Windows bundle jobs, and the Docker Hub tags/description. The Windows bundle still uses
@@ -123,7 +117,7 @@ through hatch-vcs; do not edit a version number in `pyproject.toml`.
 Use a throwaway worktree to run `nox -s make_release_commit -- X.Y.Z`; inspect the generated
 `.changes/vX.Y.Z.md` and `CHANGELOG.md`, then remove the worktree. This exercises release-note
 assembly and the released-b2sdk check without creating a tag, uploading artifacts, or publishing
-to PyPI or Docker Hub. The signed-tag, alert-gate, live-B2 gate and release-note extraction scripts have local
+to PyPI or Docker Hub. The release-tag, alert-gate, live-B2 gate and release-note extraction scripts have local
 tests in `test/unit/test_release_workflow.py`; GitHub environment permissions and the PyPI
 Trusted Publisher must still be validated in a real maintainer-controlled release.
 

@@ -1,0 +1,3 @@
+kind: Infrastructure
+body: Stop requiring release tags to be signed; the release workflow still verifies that the tag is annotated, matches its name, and points to a commit on master.
+time: 2026-12-01T00:00:00Z

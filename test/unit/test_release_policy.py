@@ -103,10 +103,14 @@ def test_workflow_actions_are_pinned():
         assert all(re.fullmatch(r'[^@]+@[0-9a-f]{40}', action) for action in actions)
 
 
-def test_release_signing_principal_is_not_a_personal_identity():
-    lines = (ROOT / 'release-keys/maintainers.allowed_signers').read_text().splitlines()
-    principals = [line.split()[0] for line in lines if line.strip() and not line.startswith('#')]
-    assert principals == ['backblaze-release']
+def test_release_tags_do_not_require_signing():
+    assert not (ROOT / 'release-keys').exists()
+    script = (ROOT / 'scripts/verify-release-tag.sh').read_text()
+    assert 'verify-tag' not in script
+    assert 'allowed_signers' not in script
+    workflow = (ROOT / '.github/workflows/cd.yml').read_text()
+    assert '- name: Verify release tag\n' in workflow
+    assert 'signed' not in workflow.split('- name: Verify release tag', 1)[1].split('- name:', 1)[0]
 
 
 def test_pull_request_ci_covers_stacked_bases():
