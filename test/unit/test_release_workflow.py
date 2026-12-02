@@ -631,17 +631,23 @@ def test_live_gate_holds_when_the_green_run_tested_a_commit_outside_master(tmp_p
     assert 'CLEAR' not in result.stdout
 
 
-def test_release_workflow_dispatch_uses_the_tag_in_every_checkout():
+def test_release_workflow_uses_trusted_policy_and_tagged_artifacts():
     import yaml
 
     workflow = yaml.load((ROOT / '.github/workflows/cd.yml').read_text(), Loader=yaml.BaseLoader)
     assert workflow['on']['workflow_dispatch']['inputs']['tag']['required'] == 'true'
     assert workflow['on']['push']['tags'] == ['v*']
     assert 'GITHUB_REF_NAME' not in (ROOT / '.github/workflows/cd.yml').read_text()
-    for job in workflow['jobs'].values():
+    for name, job in workflow['jobs'].items():
         for step in job['steps']:
             if step.get('uses', '').startswith('actions/checkout@'):
-                assert step['with']['ref'] == '${{ env.RELEASE_REF }}'
+                expected = (
+                    '${{ github.event.repository.default_branch }}'
+                    if name == 'release-gate'
+                    else '${{ env.RELEASE_REF }}'
+                )
+                assert step['with']['ref'] == expected
+                assert step['with']['fetch-depth'] == '0'
     publish = workflow['jobs']['deploy-pypi']
     assert publish['environment']['name'] == 'pypi'
     assert publish['permissions']['id-token'] == 'write'
@@ -762,3 +768,66 @@ def test_release_workflow_never_overrides_github_sha():
         verify['env']['RELEASE_EXPECTED_SHA']
         == "${{ github.event_name == 'push' && github.sha || '' }}"
     )
+
+
+def test_release_gate_runs_master_verifier_for_an_older_tag(release_repo):
+    import yaml
+
+    repo, git = release_repo
+    verifier = repo / 'scripts/verify-release-tag.sh'
+    verifier.parent.mkdir()
+    current = (ROOT / 'scripts/verify-release-tag.sh').read_text()
+    old = current.replace('RELEASE_EXPECTED_SHA', 'GITHUB_SHA')
+    assert old != current
+    verifier.write_text(old)
+    verifier.chmod(0o755)
+    git('add', 'scripts/verify-release-tag.sh')
+    git('commit', '-m', 'old verifier')
+    git('tag', '-a', 'v2.0.0', '-m', 'v2.0.0')
+    verifier.write_text(current)
+    git('commit', '-am', 'current verifier')
+    git('push', 'origin', 'master', 'refs/tags/v2.0.0')
+    master_sha = subprocess.check_output(
+        ['git', 'rev-parse', 'master'], cwd=repo, text=True
+    ).strip()
+    tag_sha = subprocess.check_output(
+        ['git', 'rev-parse', 'v2.0.0^{commit}'], cwd=repo, text=True
+    ).strip()
+    assert master_sha != tag_sha
+    assert (
+        subprocess.check_output(
+            ['git', 'show', 'v2.0.0:scripts/verify-release-tag.sh'], cwd=repo, text=True
+        )
+        == old
+    )
+
+    workflow = yaml.load((ROOT / '.github/workflows/cd.yml').read_text(), Loader=yaml.BaseLoader)
+    steps = workflow['jobs']['release-gate']['steps']
+    checkout = next(s for s in steps if s.get('uses', '').startswith('actions/checkout@'))
+    refs = {
+        '${{ github.event.repository.default_branch }}': 'master',
+        '${{ env.RELEASE_REF }}': 'refs/tags/v2.0.0',
+    }
+    git('checkout', '--detach', refs[checkout['with']['ref']])
+    env = {key: value for key, value in os.environ.items() if key != 'RELEASE_EXPECTED_SHA'}
+    env.update(GITHUB_SHA=master_sha, RELEASE_TAG='v2.0.0', RELEASE_REF='refs/tags/v2.0.0')
+    fetched = subprocess.run(
+        ['bash', '-e', '-c', release_ref_fetch_script()],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert fetched.returncode == 0, fetched.stderr
+    verify = next(s for s in steps if s.get('name') == 'Verify release tag')
+    result = subprocess.run(
+        ['bash', '-e', '-c', verify['run']],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert 'Verified release tag v2.0.0.' in result.stdout
