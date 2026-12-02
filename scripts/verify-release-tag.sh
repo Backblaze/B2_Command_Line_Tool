@@ -21,7 +21,7 @@ tag_name=$(printf '%s\n' "$tag_object" | awk '
 }
 
 commit=$(git rev-parse "$tag^{commit}")
-if [[ -n "${GITHUB_SHA:-}" && "$commit" != "$GITHUB_SHA" ]]; then
+if [[ -n "${RELEASE_EXPECTED_SHA:-}" && "$commit" != "$RELEASE_EXPECTED_SHA" ]]; then
   echo 'Release tag does not point to the triggering commit.' >&2
   exit 1
 fi

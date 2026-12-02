@@ -163,10 +163,16 @@ def release_repo(tmp_path):
     return repo, git
 
 
-def run_tag_gate(repo, tag, triggering_sha=None):
-    env = {key: value for key, value in os.environ.items() if key != 'GITHUB_SHA'}
+def run_tag_gate(repo, tag, triggering_sha=None, github_sha=None):
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in ('GITHUB_SHA', 'RELEASE_EXPECTED_SHA')
+    }
     if triggering_sha is not None:
-        env['GITHUB_SHA'] = triggering_sha
+        env['RELEASE_EXPECTED_SHA'] = triggering_sha
+    if github_sha is not None:
+        env['GITHUB_SHA'] = github_sha
     return subprocess.run(
         ['bash', str(ROOT / 'scripts/verify-release-tag.sh'), tag],
         cwd=repo,
@@ -203,21 +209,25 @@ def test_release_tag_gate_requires_a_v_prefix(release_repo):
     assert 'must start with v' in result.stderr
 
 
-def test_release_tag_gate_rejects_a_renamed_tag(release_repo):
+@pytest.mark.parametrize('push', [False, True])
+def test_release_tag_gate_rejects_a_renamed_tag(release_repo, push):
     repo, git = release_repo
     git('update-ref', 'refs/tags/v9.9.9', 'refs/tags/v1.0.0')
-    result = run_tag_gate(repo, 'v9.9.9')
+    sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, text=True).strip()
+    result = run_tag_gate(repo, 'v9.9.9', triggering_sha=sha if push else None)
     assert result.returncode != 0
     assert 'does not match its tag header' in result.stderr
 
 
-def test_release_tag_gate_rejects_a_commit_outside_master(release_repo):
+@pytest.mark.parametrize('push', [False, True])
+def test_release_tag_gate_rejects_a_commit_outside_master(release_repo, push):
     repo, git = release_repo
     git('checkout', '-b', 'outside-master')
     (repo / 'README').write_text('unmerged commit\n')
     git('commit', '-am', 'Unmerged change')
     git('tag', '-a', 'v1.0.2', '-m', 'v1.0.2')
-    result = run_tag_gate(repo, 'v1.0.2')
+    sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, text=True).strip()
+    result = run_tag_gate(repo, 'v1.0.2', triggering_sha=sha if push else None)
     assert result.returncode != 0
     assert 'must point to a commit on master' in result.stderr
 
@@ -677,7 +687,7 @@ def test_release_workflow_reuses_existing_release(tmp_path, already_exists):
 
 
 @pytest.mark.parametrize('release_ref', ['refs/tags/v1.0.0'])
-def test_release_workflow_resolves_tag_commit_for_dispatch(release_repo, tmp_path, release_ref):
+def test_release_workflow_resolves_tag_for_dispatch(release_repo, tmp_path, release_ref):
     import yaml
 
     repo, git = release_repo
@@ -699,17 +709,12 @@ def test_release_workflow_resolves_tag_commit_for_dispatch(release_repo, tmp_pat
     )
     assert result.returncode == 0, result.stderr
     resolved = dict(line.split('=', 1) for line in output.read_text().splitlines())
-    assert resolved == {
-        'tag': 'v1.0.0',
-        'commit': subprocess.check_output(
-            ['git', 'rev-parse', 'refs/tags/v1.0.0^{commit}'], cwd=repo, text=True
-        ).strip(),
-    }
-    assert run_tag_gate(repo, resolved['tag'], triggering_sha=resolved['commit']).returncode == 0
+    assert resolved == {'tag': 'v1.0.0'}
+    assert run_tag_gate(repo, resolved['tag']).returncode == 0
     verify = next(s for s in steps if s.get('name') == 'Verify release tag')
     assert (
-        verify['env']['GITHUB_SHA']
-        == "${{ github.event_name == 'workflow_dispatch' && steps.release.outputs.commit || github.sha }}"
+        verify['env']['RELEASE_EXPECTED_SHA']
+        == "${{ github.event_name == 'push' && github.sha || '' }}"
     )
     assert {'Check security findings', 'Require a recent green live B2 run'} <= {
         s.get('name') for s in steps
@@ -718,3 +723,42 @@ def test_release_workflow_resolves_tag_commit_for_dispatch(release_repo, tmp_pat
         if name != 'release-gate':
             needs = job['needs']
             assert 'release-gate' in needs
+
+
+def test_dispatch_tag_gate_ignores_branch_event_sha(release_repo):
+    repo, git = release_repo
+    git('commit', '--allow-empty', '-m', 'advance master after tag')
+    git('push', 'origin', 'master')
+    master = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, text=True).strip()
+    tag = subprocess.check_output(
+        ['git', 'rev-parse', 'v1.0.0^{commit}'], cwd=repo, text=True
+    ).strip()
+    assert master != tag
+    result = run_tag_gate(repo, 'v1.0.0', github_sha=master)
+    assert result.returncode == 0, result.stderr
+    assert 'Verified release tag v1.0.0.' in result.stdout
+
+
+@pytest.mark.parametrize('push', [False, True])
+def test_release_tag_gate_rejects_lightweight_in_both_modes(release_repo, push):
+    repo, _ = release_repo
+    sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, text=True).strip()
+    result = run_tag_gate(repo, 'v1.0.1', triggering_sha=sha if push else None)
+    assert result.returncode == 1
+    assert 'must be an annotated tag' in result.stderr
+
+
+def test_release_workflow_never_overrides_github_sha():
+    import yaml
+
+    workflow = yaml.load((ROOT / '.github/workflows/cd.yml').read_text(), Loader=yaml.BaseLoader)
+    assert 'GITHUB_SHA:' not in (ROOT / '.github/workflows/cd.yml').read_text()
+    verify = next(
+        s
+        for s in workflow['jobs']['release-gate']['steps']
+        if s.get('name') == 'Verify release tag'
+    )
+    assert (
+        verify['env']['RELEASE_EXPECTED_SHA']
+        == "${{ github.event_name == 'push' && github.sha || '' }}"
+    )
