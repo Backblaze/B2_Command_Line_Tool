@@ -650,8 +650,11 @@ def test_release_workflow_uses_trusted_policy_and_tagged_artifacts():
                 assert step['with']['fetch-depth'] == '0'
     publish = workflow['jobs']['deploy-pypi']
     assert publish['environment']['name'] == 'pypi'
-    assert publish['permissions']['id-token'] == 'write'
-    assert publish['steps'][-1]['with'] == {'attestations': 'true', 'skip-existing': 'true'}
+    assert 'id-token' not in publish['permissions']
+    assert publish['steps'][-1]['with'] == {
+        'password': '${{ secrets.B2_PYPI_PASSWORD }}',
+        'skip-existing': 'true',
+    }
 
 
 @pytest.mark.skipif(not POSIX_TOOLS, reason='release shell steps require POSIX tools')
@@ -891,11 +894,12 @@ def test_dispatch_version_and_notes_come_from_tag(tmp_path):
 @pytest.mark.parametrize(
     ('names', 'status'),
     [
-        (['b2-5.0.4-py3-none-any.whl', 'b2-5.0.4.tar.gz'], 0),
+        (['b2-5.0.4-py3-none-any.whl', 'b2-5.0.4.tar.gz', '.gitignore'], 0),
         (['b2-5.0.5-py3-none-any.whl', 'b2-5.0.4.tar.gz'], 1),
         (['b2-5.0.4-py3-none-any.whl', 'b2-5.0.5.tar.gz'], 1),
         (['b2-5.0.40-py3-none-any.whl'], 1),
-        (['b2-5.0.4.tar.gz', 'unexpected.txt'], 1),
+        (['b2-5.0.4.tar.gz', 'unexpected.txt'], 0),
+        (['b2-5.0.4-py3-none-any.whl'], 1),
         ([], 1),
     ],
 )

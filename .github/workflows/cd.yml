@@ -116,8 +116,8 @@ jobs:
         env:
           VERSION: ${{ steps.release_version.outputs.version }}
         run: |
-          shopt -s nullglob dotglob
-          artifacts=(dist/*)
+          shopt -s nullglob
+          artifacts=(dist/*.whl dist/*.tar.gz)
           if [ "${#artifacts[@]}" -eq 0 ]; then
             echo '::error::No Python distributions were built.' >&2
             exit 1
@@ -132,6 +132,10 @@ jobs:
               *) echo "::error::Distribution does not match release version $VERSION: $artifact" >&2; exit 1 ;;
             esac
           done
+          if [ ! -f "dist/b2-$VERSION.tar.gz" ]; then
+            echo "::error::Expected source distribution dist/b2-$VERSION.tar.gz was not built." >&2
+            exit 1
+          fi
       - name: Save Python distributions for Trusted Publishing
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -178,16 +182,16 @@ jobs:
       url: https://pypi.org/p/b2
     permissions:
       contents: read
-      id-token: write
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: python-distributions
           path: dist/
       - name: Publish distributions to PyPI
+        # Stopgap — restore OIDC trusted publishing once the trusted publisher is registered on the b2 PyPI project (tracking: https://github.com/Backblaze/B2_Command_Line_Tool/issues/1355).
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
         with:
-          attestations: true
+          password: ${{ secrets.B2_PYPI_PASSWORD }}
           skip-existing: true
   deploy-linux-bundle:
     needs: [release-gate, deploy]

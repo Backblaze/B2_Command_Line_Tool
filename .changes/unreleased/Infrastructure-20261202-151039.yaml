@@ -1,0 +1,3 @@
+kind: Infrastructure
+body: Ignore non-distribution files during release validation and temporarily use API-token authentication for PyPI publication pending trusted-publisher registration.
+time: 2026-12-02T15:10:39.741392-06:00

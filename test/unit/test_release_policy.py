@@ -28,9 +28,9 @@ def job(name, workflow='cd.yml'):
     return match.group()
 
 
-def test_pypi_uses_pinned_trusted_publishing_with_attestations():
+def test_pypi_uses_pinned_token_fallback_without_oidc_permissions():
     publisher = job('deploy-pypi')
-    assert re.search(r'^      id-token: write\s*$', publisher, re.M)
+    assert not re.search(r'^      id-token:', publisher, re.M)
     assert re.search(r'^      name: pypi\s*$', publisher, re.M)
     assert re.search(r'^    needs: release-gate\s*$', job('deploy'), re.M)
     assert re.search(r'^    needs: \[release-gate, deploy\]\s*$', publisher, re.M)
@@ -38,8 +38,9 @@ def test_pypi_uses_pinned_trusted_publishing_with_attestations():
     assert re.search(
         r'^        uses: pypa/gh-action-pypi-publish@[0-9a-f]{40}(?:\s+#.*)?$', publisher, re.M
     )
-    assert re.search(r'^          attestations: true\s*$', publisher, re.M)
-    assert not re.search(r'^          password:', publisher, re.M)
+    assert not re.search(r'^          attestations:', publisher, re.M)
+    assert 'password: ${{ secrets.B2_PYPI_PASSWORD }}' in publisher
+    assert re.search(r'^          skip-existing: true\s*$', publisher, re.M)
 
 
 def test_advisory_token_is_forwarded_by_the_release_gate_job():
