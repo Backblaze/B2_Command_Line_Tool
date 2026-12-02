@@ -37,15 +37,14 @@ jobs:
         run: |
           git fetch --no-tags origin master:refs/remotes/origin/master
           git fetch --no-tags --force origin "$RELEASE_REF:$RELEASE_REF"
-      - name: Resolve release tag and commit
+      - name: Resolve release tag
         id: release
         run: |
           echo "tag=${RELEASE_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
-          echo "commit=$(git rev-parse "$RELEASE_REF^{commit}")" >> "$GITHUB_OUTPUT"
       - name: Verify release tag
         env:
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
-          GITHUB_SHA: ${{ github.event_name == 'workflow_dispatch' && steps.release.outputs.commit || github.sha }}
+          RELEASE_EXPECTED_SHA: ${{ github.event_name == 'push' && github.sha || '' }}
         run: scripts/verify-release-tag.sh "$RELEASE_TAG"
       - name: Check security findings
         env:

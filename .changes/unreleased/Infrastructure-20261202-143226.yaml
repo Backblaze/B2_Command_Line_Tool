@@ -1,0 +1,3 @@
+kind: Infrastructure
+body: Use an explicit expected commit for release tag pushes so manual reruns verify existing tags independently of the dispatch branch.
+time: 2026-12-02T14:32:26.272899-06:00
