@@ -82,7 +82,10 @@ def test_bundle_signing_and_docker_publication_settings_are_preserved():
         in windows
     )
     docker = job('deploy-docker')
-    assert "if: ${{ needs.deploy.outputs.publish_docker == 'true' }}" in docker
+    assert (
+        "if: ${{ (github.event_name != 'workflow_dispatch' || inputs.publish == 'all') && needs.deploy.outputs.publish_docker == 'true' }}"
+        in docker
+    )
     for setting in (
         'context: .',
         'pull: true',

@@ -9,6 +9,12 @@ on:
         description: 'Existing vX.Y.Z tag to (re)publish'
         required: true
         type: string
+      publish:
+        description: 'Publication targets'
+        required: true
+        type: choice
+        default: pypi-only
+        options: [pypi-only, all]
 
 env:
   RELEASE_REF: ${{ github.event_name == 'workflow_dispatch' && (startsWith(inputs.tag, 'refs/tags/') && inputs.tag || format('refs/tags/{0}', inputs.tag)) || github.ref }}
@@ -69,11 +75,14 @@ jobs:
       RELEASE_TAG: ${{ needs.release-gate.outputs.tag }}
       GH_TOKEN: ${{ github.token }}
     outputs:
-      version: ${{ steps.build.outputs.version }}
+      version: ${{ steps.release_version.outputs.version }}
       prerelease: ${{ steps.prerelease_check.outputs.prerelease }}
       # publish_docker: ${{ steps.prerelease_check.outputs.prerelease == 'false' && secrets.DOCKERHUB_USERNAME != '' }}  # doesn't work, hence the workaround
       publish_docker: ${{ steps.prerelease_check.outputs.publish_docker }}
     steps:
+      - name: Determine release version
+        id: release_version
+        run: echo "version=${RELEASE_TAG#v}" >> "$GITHUB_OUTPUT"
       - name: Determine if pre-release
         id: prerelease_check
         env:
@@ -103,6 +112,26 @@ jobs:
       - name: Build the distribution
         id: build
         run: uv run nox -vs build
+      - name: Verify distribution versions
+        env:
+          VERSION: ${{ steps.release_version.outputs.version }}
+        run: |
+          shopt -s nullglob dotglob
+          artifacts=(dist/*)
+          if [ "${#artifacts[@]}" -eq 0 ]; then
+            echo '::error::No Python distributions were built.' >&2
+            exit 1
+          fi
+          for artifact in "${artifacts[@]}"; do
+            if [ ! -f "$artifact" ]; then
+              echo "::error::Unexpected distribution entry: $artifact" >&2
+              exit 1
+            fi
+            case "${artifact##*/}" in
+              b2-"$VERSION"-*.whl|b2-"$VERSION".tar.gz) ;;
+              *) echo "::error::Distribution does not match release version $VERSION: $artifact" >&2; exit 1 ;;
+            esac
+          done
       - name: Save Python distributions for Trusted Publishing
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -114,20 +143,22 @@ jobs:
         # id: read-changelog
         # uses: mindsers/changelog-reader-action@v2
         # with:
-        #   version: ${{ steps.build.outputs.version }}
-        run: scripts/release-notes.sh "${{ steps.build.outputs.version }}" > release-notes.md
+        #   version: ${{ steps.release_version.outputs.version }}
+        env:
+          VERSION: ${{ steps.release_version.outputs.version }}
+        run: scripts/release-notes.sh "$VERSION" > release-notes.md
       - name: Create GitHub release and upload the distribution
         # actions-governance: replaced by gh release create/upload; remove after a real run verifies it
         # id: create-release
         # uses: softprops/action-gh-release@v2
         # with:
-        #   name: ${{ steps.build.outputs.version }}
+        #   name: ${{ steps.release_version.outputs.version }}
         #   body: ${{ steps.read-changelog.outputs.changes }}
         #   draft: false
         #   prerelease: ${{ steps.prerelease_check.outputs.prerelease }}
         #   files: ${{ steps.build.outputs.asset_path }}
         env:
-          VERSION: ${{ steps.build.outputs.version }}
+          VERSION: ${{ steps.release_version.outputs.version }}
           PRERELEASE: ${{ steps.prerelease_check.outputs.prerelease }}
         run: |
           release_args=()
@@ -160,6 +191,7 @@ jobs:
           skip-existing: true
   deploy-linux-bundle:
     needs: [release-gate, deploy]
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish == 'all' }}
     permissions:
       contents: write
     env:
@@ -207,6 +239,7 @@ jobs:
         run: gh release upload "$RELEASE_TAG" dist/* --clobber
   deploy-windows-bundle:
     needs: [release-gate, deploy]
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish == 'all' }}
     permissions:
       contents: write
     env:
@@ -267,7 +300,7 @@ jobs:
         run: gh release upload "$RELEASE_TAG" dist/* --clobber
   deploy-docker:
     needs: [release-gate, deploy]
-    if: ${{ needs.deploy.outputs.publish_docker == 'true' }}
+    if: ${{ (github.event_name != 'workflow_dispatch' || inputs.publish == 'all') && needs.deploy.outputs.publish_docker == 'true' }}
     runs-on: ubuntu-latest
     env:
       RELEASE_TAG: ${{ needs.release-gate.outputs.tag }}
