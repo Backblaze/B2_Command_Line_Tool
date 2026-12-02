@@ -33,7 +33,7 @@ def test_pypi_uses_pinned_trusted_publishing_with_attestations():
     assert re.search(r'^      id-token: write\s*$', publisher, re.M)
     assert re.search(r'^      name: pypi\s*$', publisher, re.M)
     assert re.search(r'^    needs: release-gate\s*$', job('deploy'), re.M)
-    assert re.search(r'^    needs: deploy\s*$', publisher, re.M)
+    assert re.search(r'^    needs: \[release-gate, deploy\]\s*$', publisher, re.M)
     assert "if: ${{ needs.deploy.outputs.prerelease == 'false' }}" in publisher
     assert re.search(
         r'^        uses: pypa/gh-action-pypi-publish@[0-9a-f]{40}(?:\s+#.*)?$', publisher, re.M
@@ -68,10 +68,10 @@ def test_release_gate_requires_a_recent_green_live_b2_run():
 
 
 def test_all_publication_jobs_wait_for_the_release_gate():
-    assert 'run: scripts/verify-release-tag.sh "$GITHUB_REF_NAME"' in job('release-gate')
+    assert 'run: scripts/verify-release-tag.sh "$RELEASE_TAG"' in job('release-gate')
     assert re.search(r'^    needs: release-gate\s*$', job('deploy'), re.M)
     for name in ('deploy-pypi', 'deploy-linux-bundle', 'deploy-windows-bundle', 'deploy-docker'):
-        assert re.search(r'^    needs: deploy\s*$', job(name), re.M), name
+        assert re.search(r'^    needs: \[release-gate, deploy\]\s*$', job(name), re.M), name
 
 
 def test_bundle_signing_and_docker_publication_settings_are_preserved():
@@ -146,7 +146,7 @@ def test_prerelease_step_classifies_tags_before_publication(tmp_path, tag, prere
         ['bash', '-c', script],
         env=dict(
             os.environ,
-            GITHUB_REF_NAME=tag,
+            RELEASE_TAG=tag,
             GITHUB_OUTPUT=str(output),
             DOCKERHUB_USERNAME=username,
         ),

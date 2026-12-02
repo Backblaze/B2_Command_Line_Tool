@@ -1,0 +1,3 @@
+kind: Infrastructure
+body: Allow manually rerunning publication for an existing release tag while retaining release gates.
+time: 2026-12-02T14:01:14.971633-06:00

@@ -3,8 +3,15 @@ name: Continuous Delivery
 on:
   push:
     tags: ['v*']  # push events to matching v*, i.e. v1.0, v20.15.10
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing vX.Y.Z tag to (re)publish'
+        required: true
+        type: string
 
 env:
+  RELEASE_REF: ${{ github.event_name == 'workflow_dispatch' && (startsWith(inputs.tag, 'refs/tags/') && inputs.tag || format('refs/tags/{0}', inputs.tag)) || github.ref }}
   CD: "true"
   PYTHON_DEFAULT_VERSION: "3.12"
   UV_VERSION: "0.13.4"
@@ -12,6 +19,8 @@ env:
 jobs:
   release-gate:
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
     permissions:
       contents: read
       # Read the Weekly Live B2 Integration results.
@@ -22,13 +31,22 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ env.RELEASE_REF }}
           fetch-depth: 0
       - name: Fetch the release branch ancestry
         run: |
           git fetch --no-tags origin master:refs/remotes/origin/master
-          git fetch --no-tags --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          git fetch --no-tags --force origin "$RELEASE_REF:$RELEASE_REF"
+      - name: Resolve release tag and commit
+        id: release
+        run: |
+          echo "tag=${RELEASE_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse "$RELEASE_REF^{commit}")" >> "$GITHUB_OUTPUT"
       - name: Verify release tag
-        run: scripts/verify-release-tag.sh "$GITHUB_REF_NAME"
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          GITHUB_SHA: ${{ github.event_name == 'workflow_dispatch' && steps.release.outputs.commit || github.sha }}
+        run: scripts/verify-release-tag.sh "$RELEASE_TAG"
       - name: Check security findings
         env:
           GH_TOKEN: ${{ github.token }}
@@ -48,6 +66,7 @@ jobs:
     permissions:
       contents: write
     env:
+      RELEASE_TAG: ${{ needs.release-gate.outputs.tag }}
       GH_TOKEN: ${{ github.token }}
     outputs:
       version: ${{ steps.build.outputs.version }}
@@ -61,13 +80,14 @@ jobs:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
         run: |
           is_prerelease=false
-          if [[ "$GITHUB_REF_NAME" =~ (a|b|rc|dev)[0-9]+$ ]]; then is_prerelease=true; fi
+          if [[ "$RELEASE_TAG" =~ (a|b|rc|dev)[0-9]+$ ]]; then is_prerelease=true; fi
           echo "prerelease=$is_prerelease" >> "$GITHUB_OUTPUT"
           publish_docker=false
           if [[ "$is_prerelease" == false && -n "$DOCKERHUB_USERNAME" ]]; then publish_docker=true; fi
           echo "publish_docker=$publish_docker" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ env.RELEASE_REF }}
           fetch-depth: 0
       - name: Set up Python ${{ env.PYTHON_DEFAULT_VERSION }}
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
@@ -112,9 +132,14 @@ jobs:
         run: |
           release_args=()
           if [ "$PRERELEASE" = true ]; then release_args+=(--prerelease); fi
-          gh release create "$GITHUB_REF_NAME" dist/* --title "$VERSION" --notes-file release-notes.md "${release_args[@]}"
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release edit "$RELEASE_TAG" --title "$VERSION" --notes-file release-notes.md "${release_args[@]}"
+          else
+            gh release create "$RELEASE_TAG" --verify-tag --title "$VERSION" --notes-file release-notes.md "${release_args[@]}"
+          fi
+          gh release upload "$RELEASE_TAG" dist/* --clobber
   deploy-pypi:
-    needs: deploy
+    needs: [release-gate, deploy]
     if: ${{ needs.deploy.outputs.prerelease == 'false' }}
     runs-on: ubuntu-latest
     environment:
@@ -132,11 +157,13 @@ jobs:
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
         with:
           attestations: true
+          skip-existing: true
   deploy-linux-bundle:
-    needs: deploy
+    needs: [release-gate, deploy]
     permissions:
       contents: write
     env:
+      RELEASE_TAG: ${{ needs.release-gate.outputs.tag }}
       GH_TOKEN: ${{ github.token }}
       PYTHON_DEFAULT_VERSION: "3.10"  # Use Ubuntu 22.04's distro Python for staticx.
       UV_PYTHON_DOWNLOADS: "never"
@@ -148,6 +175,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ env.RELEASE_REF }}
           fetch-depth: 0
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
@@ -176,12 +204,13 @@ jobs:
         #   draft: false
         #   prerelease: ${{ needs.deploy.outputs.prerelease }}
         #   files: ${{ steps.sign.outputs.asset_path }}
-        run: gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+        run: gh release upload "$RELEASE_TAG" dist/* --clobber
   deploy-windows-bundle:
-    needs: deploy
+    needs: [release-gate, deploy]
     permissions:
       contents: write
     env:
+      RELEASE_TAG: ${{ needs.release-gate.outputs.tag }}
       GH_TOKEN: ${{ github.token }}
       SM_HOST: ${{ secrets.SM_HOST }}
       SM_API_KEY: ${{ secrets.SM_API_KEY }}
@@ -191,6 +220,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ env.RELEASE_REF }}
           fetch-depth: 0
       - name: Set up Python ${{ env.PYTHON_DEFAULT_VERSION }}
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
@@ -234,16 +264,18 @@ jobs:
         #   files:
         #     ${{ steps.sign.outputs.asset_path || steps.bundle.outputs.asset_path }}
         shell: bash
-        run: gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+        run: gh release upload "$RELEASE_TAG" dist/* --clobber
   deploy-docker:
-    needs: deploy
+    needs: [release-gate, deploy]
     if: ${{ needs.deploy.outputs.publish_docker == 'true' }}
     runs-on: ubuntu-latest
     env:
+      RELEASE_TAG: ${{ needs.release-gate.outputs.tag }}
       DEBIAN_FRONTEND: noninteractive
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ env.RELEASE_REF }}
           fetch-depth: 0
       - name: Set up Python ${{ env.PYTHON_DEFAULT_VERSION }}
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
