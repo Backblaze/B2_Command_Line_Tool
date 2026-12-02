@@ -413,7 +413,7 @@ def test_release_security_gate_holds_on_malformed_alert_data(tmp_path):
 def release_ref_fetch_script():
     source = (ROOT / '.github/workflows/cd.yml').read_text()
     step = source.split('      - name: Fetch the release branch ancestry', 1)[1]
-    run = step.split('        run: ', 1)[1].split('      - name: Verify', 1)[0]
+    run = step.split('        run: ', 1)[1].split('      - name: Resolve', 1)[0]
     return textwrap.dedent(run.split('\n', 1)[1]) if run.startswith('|') else run.strip()
 
 
@@ -422,7 +422,7 @@ def test_release_workflow_restores_the_tag_object(release_repo):
     git('push', 'origin', 'refs/tags/v1.0.0')
     # Reproduce checkout's commit-only local tag ref before the verifier runs.
     git('update-ref', 'refs/tags/v1.0.0', 'refs/tags/v1.0.0^{}')
-    env = dict(os.environ, GITHUB_REF_NAME='v1.0.0')
+    env = dict(os.environ, RELEASE_REF='refs/tags/v1.0.0')
     fetched = subprocess.run(
         ['bash', '-c', release_ref_fetch_script()],
         cwd=repo,
@@ -619,3 +619,102 @@ def test_live_gate_holds_when_the_green_run_tested_a_commit_outside_master(tmp_p
     assert result.returncode == 1, result.stdout + result.stderr
     assert 'not on origin/master' in result.stderr
     assert 'CLEAR' not in result.stdout
+
+
+def test_release_workflow_dispatch_uses_the_tag_in_every_checkout():
+    import yaml
+
+    workflow = yaml.load((ROOT / '.github/workflows/cd.yml').read_text(), Loader=yaml.BaseLoader)
+    assert workflow['on']['workflow_dispatch']['inputs']['tag']['required'] == 'true'
+    assert workflow['on']['push']['tags'] == ['v*']
+    assert 'GITHUB_REF_NAME' not in (ROOT / '.github/workflows/cd.yml').read_text()
+    for job in workflow['jobs'].values():
+        for step in job['steps']:
+            if step.get('uses', '').startswith('actions/checkout@'):
+                assert step['with']['ref'] == '${{ env.RELEASE_REF }}'
+    publish = workflow['jobs']['deploy-pypi']
+    assert publish['environment']['name'] == 'pypi'
+    assert publish['permissions']['id-token'] == 'write'
+    assert publish['steps'][-1]['with'] == {'attestations': 'true', 'skip-existing': 'true'}
+
+
+@pytest.mark.skipif(not POSIX_TOOLS, reason='release shell steps require POSIX tools')
+@pytest.mark.parametrize('already_exists', [False, True])
+def test_release_workflow_reuses_existing_release(tmp_path, already_exists):
+    import yaml
+
+    workflow = yaml.load((ROOT / '.github/workflows/cd.yml').read_text(), Loader=yaml.BaseLoader)
+    step = next(
+        s
+        for s in workflow['jobs']['deploy']['steps']
+        if s.get('name', '').startswith('Create GitHub')
+    )
+    fake = tmp_path / 'gh'
+    fake.write_text(
+        f'#!{sys.executable}\n'
+        'import json, os, sys\n'
+        'with open(os.environ["CALLS"], "a") as f: f.write(json.dumps(sys.argv[1:]) + "\\n")\n'
+        'sys.exit(int(sys.argv[1:3] == ["release", "view"] and os.environ["EXISTS"] == "false"))\n'
+    )
+    fake.chmod(0o755)
+    calls = tmp_path / 'calls'
+    env = dict(
+        os.environ,
+        PATH=str(tmp_path) + os.pathsep + os.environ['PATH'],
+        CALLS=str(calls),
+        EXISTS=str(already_exists).lower(),
+        RELEASE_TAG='v5.0.4',
+        VERSION='5.0.4',
+        PRERELEASE='false',
+    )
+    result = subprocess.run(
+        ['bash', '-e', '-c', step['run']], env=env, capture_output=True, text=True, timeout=10
+    )
+    assert result.returncode == 0, result.stderr
+    recorded = [json.loads(line) for line in calls.read_text().splitlines()]
+    assert any(c[:3] == ['release', 'upload', 'v5.0.4'] and '--clobber' in c for c in recorded)
+    assert any(c[:2] == ['release', 'create'] for c in recorded) is not already_exists
+
+
+@pytest.mark.parametrize('release_ref', ['refs/tags/v1.0.0'])
+def test_release_workflow_resolves_tag_commit_for_dispatch(release_repo, tmp_path, release_ref):
+    import yaml
+
+    repo, git = release_repo
+    workflow = yaml.load((ROOT / '.github/workflows/cd.yml').read_text(), Loader=yaml.BaseLoader)
+    expression = workflow['env']['RELEASE_REF']
+    assert "startsWith(inputs.tag, 'refs/tags/')" in expression
+    assert "format('refs/tags/{0}', inputs.tag)" in expression
+    assert '|| github.ref' in expression
+    steps = workflow['jobs']['release-gate']['steps']
+    resolve = next(s for s in steps if s.get('id') == 'release')
+    output = tmp_path / 'output'
+    result = subprocess.run(
+        ['bash', '-e', '-c', resolve['run']],
+        cwd=repo,
+        env=dict(os.environ, RELEASE_REF=release_ref, GITHUB_OUTPUT=str(output)),
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert result.returncode == 0, result.stderr
+    resolved = dict(line.split('=', 1) for line in output.read_text().splitlines())
+    assert resolved == {
+        'tag': 'v1.0.0',
+        'commit': subprocess.check_output(
+            ['git', 'rev-parse', 'refs/tags/v1.0.0^{commit}'], cwd=repo, text=True
+        ).strip(),
+    }
+    assert run_tag_gate(repo, resolved['tag'], triggering_sha=resolved['commit']).returncode == 0
+    verify = next(s for s in steps if s.get('name') == 'Verify release tag')
+    assert (
+        verify['env']['GITHUB_SHA']
+        == "${{ github.event_name == 'workflow_dispatch' && steps.release.outputs.commit || github.sha }}"
+    )
+    assert {'Check security findings', 'Require a recent green live B2 run'} <= {
+        s.get('name') for s in steps
+    }
+    for name, job in workflow['jobs'].items():
+        if name != 'release-gate':
+            needs = job['needs']
+            assert 'release-gate' in needs
