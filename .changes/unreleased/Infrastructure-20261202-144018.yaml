@@ -1,0 +1,3 @@
+kind: Infrastructure
+body: Run release gates from the default branch so existing tags use current release policy while artifacts remain built from the tag.
+time: 2026-12-02T14:40:18.075431-06:00
