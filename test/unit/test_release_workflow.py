@@ -891,11 +891,13 @@ def test_dispatch_version_and_notes_come_from_tag(tmp_path):
 @pytest.mark.parametrize(
     ('names', 'status'),
     [
-        (['b2-5.0.4-py3-none-any.whl', 'b2-5.0.4.tar.gz'], 0),
+        (['b2-5.0.4-py3-none-any.whl', 'b2-5.0.4.tar.gz', '.gitignore'], 0),
         (['b2-5.0.5-py3-none-any.whl', 'b2-5.0.4.tar.gz'], 1),
         (['b2-5.0.4-py3-none-any.whl', 'b2-5.0.5.tar.gz'], 1),
         (['b2-5.0.40-py3-none-any.whl'], 1),
-        (['b2-5.0.4.tar.gz', 'unexpected.txt'], 1),
+        (['b2-5.0.4.tar.gz', '.gitignore'], 0),
+        (['b2-5.0.4-py3-none-any.whl'], 1),
+        (['b2-5.0.4.tar.gz', 'b2-5.0.4-py3-none-any.whl', 'unexpected.txt'], 0),
         ([], 1),
     ],
 )

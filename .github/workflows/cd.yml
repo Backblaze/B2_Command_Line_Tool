@@ -116,22 +116,22 @@ jobs:
         env:
           VERSION: ${{ steps.release_version.outputs.version }}
         run: |
-          shopt -s nullglob dotglob
-          artifacts=(dist/*)
+          shopt -s nullglob
+          artifacts=(dist/*.whl dist/*.tar.gz)
           if [ "${#artifacts[@]}" -eq 0 ]; then
             echo '::error::No Python distributions were built.' >&2
             exit 1
           fi
           for artifact in "${artifacts[@]}"; do
-            if [ ! -f "$artifact" ]; then
-              echo "::error::Unexpected distribution entry: $artifact" >&2
-              exit 1
-            fi
             case "${artifact##*/}" in
               b2-"$VERSION"-*.whl|b2-"$VERSION".tar.gz) ;;
               *) echo "::error::Distribution does not match release version $VERSION: $artifact" >&2; exit 1 ;;
             esac
           done
+          if [ ! -f "dist/b2-$VERSION.tar.gz" ]; then
+            echo "::error::Expected source distribution dist/b2-$VERSION.tar.gz was not built." >&2
+            exit 1
+          fi
       - name: Save Python distributions for Trusted Publishing
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
