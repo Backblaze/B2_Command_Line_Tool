@@ -1,3 +1,0 @@
-kind: Infrastructure
-body: Restore annotated tag objects before release tag verification, separate read-only alert and advisory credentials, verify advisory visibility, and cover release workflow and publication settings.
-time: 2026-11-18T00:00:00Z

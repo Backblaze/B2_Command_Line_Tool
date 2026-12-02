@@ -1,3 +1,0 @@
-kind: Infrastructure
-body: Read the integration tests' README sample as UTF-8 and copy it byte for byte, so the Windows bundle's `file cat` and `file download -` checks no longer compare against a locale-decoded (cp1252) copy.
-time: 2026-11-30T12:00:00-03:00

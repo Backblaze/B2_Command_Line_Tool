@@ -118,6 +118,13 @@ def test_help_in_non_utf8_terminal(command_name: str, monkeypatch):
         # values beyond the year-9999 seconds range are milliseconds / microseconds
         ('1367900664142', 1367900664142),
         ('1367900664142000', 1367900664142),
+        # ROUND_HALF_UP at the half-millisecond: truncation would give 1000
+        ('1.0005', 1001),
+        # seconds / milliseconds / microseconds cut-offs (year 9999 = 253402322400 s)
+        ('253402322400', 253402322400000),
+        ('253402322401', 253402322401),
+        ('253402322399999', 253402322399999),
+        ('253402322400000', 253402322400),
     ],
 )
 def test_parse_millis_from_float_timestamp(timestamp, expected_millis):
@@ -125,3 +132,19 @@ def test_parse_millis_from_float_timestamp(timestamp, expected_millis):
     assert (
         parse_millis_from_float_timestamp(timestamp) == expected_millis
     ), 'timestamp milliseconds were mis-scaled'
+
+
+@pytest.mark.parametrize(
+    'timestamp',
+    [
+        'nan',
+        'inf',
+        '-inf',
+        # first value at or above the microseconds limit (253402322400 * 1_000_000)
+        '253402322400000000',
+        '253402322400000001',
+    ],
+)
+def test_parse_millis_from_float_timestamp_rejects_invalid(timestamp):
+    with pytest.raises(ValueError):
+        parse_millis_from_float_timestamp(timestamp)
