@@ -831,3 +831,143 @@ def test_release_gate_runs_master_verifier_for_an_older_tag(release_repo):
     )
     assert result.returncode == 0, result.stderr
     assert 'Verified release tag v2.0.0.' in result.stdout
+
+
+def release_workflow():
+    import yaml
+
+    return yaml.load((ROOT / '.github/workflows/cd.yml').read_text(), Loader=yaml.BaseLoader)
+
+
+@pytest.mark.skipif(not POSIX_TOOLS, reason='workflow uses Bash')
+def test_dispatch_version_and_notes_come_from_tag(tmp_path):
+    workflow = release_workflow()
+    deploy = workflow['jobs']['deploy']
+    version_step = next(s for s in deploy['steps'] if s.get('id') == 'release_version')
+    output = tmp_path / 'outputs'
+    env = dict(
+        os.environ, GITHUB_REF='refs/heads/master', RELEASE_TAG='v5.0.4', GITHUB_OUTPUT=str(output)
+    )
+    result = subprocess.run(
+        ['bash', '-e', '-c', version_step['run']],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert result.returncode == 0, result.stderr
+    version = dict(line.split('=', 1) for line in output.read_text().splitlines())['version']
+    assert version == '5.0.4'
+    expected = '${{ steps.release_version.outputs.version }}'
+    assert deploy['outputs']['version'] == expected
+    notes = next(s for s in deploy['steps'] if s.get('name') == 'Read release notes')
+    assert notes['env']['VERSION'] == expected
+    release = next(s for s in deploy['steps'] if s.get('name', '').startswith('Create GitHub'))
+    assert release['env']['VERSION'] == expected
+    docker = workflow['jobs']['deploy-docker']
+    tags = next(s for s in docker['steps'] if s.get('id') == 'docker_tags_prep')
+    assert tags['env']['VERSION'] == '${{ needs.deploy.outputs.version }}'
+    assert 'steps.build.outputs.version' not in (ROOT / '.github/workflows/cd.yml').read_text()
+    scripts = tmp_path / 'scripts'
+    scripts.mkdir()
+    shutil.copy2(ROOT / 'scripts/release-notes.sh', scripts / 'release-notes.sh')
+    (tmp_path / 'CHANGELOG.md').write_text(
+        '## [5.0.4] - 2026-12-02\nExpected tag notes.\n## [5.0.3]\nOther notes.\n'
+    )
+    result = subprocess.run(
+        ['bash', '-e', '-c', notes['run']],
+        cwd=tmp_path,
+        env=dict(env, VERSION=version),
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / 'release-notes.md').read_text() == 'Expected tag notes.\n'
+
+
+@pytest.mark.skipif(not POSIX_TOOLS, reason='workflow uses Bash')
+@pytest.mark.parametrize(
+    ('names', 'status'),
+    [
+        (['b2-5.0.4-py3-none-any.whl', 'b2-5.0.4.tar.gz'], 0),
+        (['b2-5.0.5-py3-none-any.whl', 'b2-5.0.4.tar.gz'], 1),
+        (['b2-5.0.4-py3-none-any.whl', 'b2-5.0.5.tar.gz'], 1),
+        (['b2-5.0.40-py3-none-any.whl'], 1),
+        (['b2-5.0.4.tar.gz', 'unexpected.txt'], 1),
+        ([], 1),
+    ],
+)
+def test_distribution_guard_requires_tag_version(tmp_path, names, status):
+    step = next(
+        s
+        for s in release_workflow()['jobs']['deploy']['steps']
+        if s.get('name') == 'Verify distribution versions'
+    )
+    deploy = release_workflow()['jobs']['deploy']
+    assert step['env']['VERSION'] == '${{ steps.release_version.outputs.version }}'
+    assert deploy['steps'].index(step) > next(
+        i for i, s in enumerate(deploy['steps']) if s.get('id') == 'build'
+    )
+    assert deploy['steps'].index(step) < next(
+        i
+        for i, s in enumerate(deploy['steps'])
+        if s.get('uses', '').startswith('actions/upload-artifact@')
+    )
+    dist = tmp_path / 'dist'
+    dist.mkdir()
+    for name in names:
+        (dist / name).touch()
+    result = subprocess.run(
+        ['bash', '-e', '-c', step['run']],
+        cwd=tmp_path,
+        env=dict(os.environ, VERSION='5.0.4'),
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert result.returncode == status, result.stderr
+    if status:
+        assert '::error::' in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    ('event', 'scope', 'expected'),
+    [
+        ('push', '', True),
+        ('workflow_dispatch', 'pypi-only', False),
+        ('workflow_dispatch', 'all', True),
+    ],
+)
+def test_dispatch_defaults_to_pypi_only(event, scope, expected):
+    workflow = release_workflow()
+    publish = workflow['on']['workflow_dispatch']['inputs']['publish']
+    assert publish == {
+        'description': 'Publication targets',
+        'required': 'true',
+        'type': 'choice',
+        'default': 'pypi-only',
+        'options': ['pypi-only', 'all'],
+    }
+    for name in ('deploy-linux-bundle', 'deploy-windows-bundle', 'deploy-docker'):
+        expression = workflow['jobs'][name]['if']
+        condition = "github.event_name != 'workflow_dispatch' || inputs.publish == 'all'"
+        assert condition in expression
+        if name == 'deploy-docker':
+            assert "needs.deploy.outputs.publish_docker == 'true'" in expression
+        translated = (
+            expression.removeprefix('${{')
+            .removesuffix('}}')
+            .replace('github.event_name', repr(event))
+            .replace('inputs.publish', repr(scope))
+            .replace('needs.deploy.outputs.publish_docker', repr('true'))
+            .replace('||', ' or ')
+            .replace('&&', ' and ')
+        )
+        assert eval(translated, {'__builtins__': {}}) is expected
+    assert 'if' not in workflow['jobs']['release-gate']
+    assert 'if' not in workflow['jobs']['deploy']
+    assert (
+        workflow['jobs']['deploy-pypi']['if'] == "${{ needs.deploy.outputs.prerelease == 'false' }}"
+    )
