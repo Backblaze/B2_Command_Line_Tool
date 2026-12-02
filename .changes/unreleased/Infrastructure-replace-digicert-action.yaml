@@ -1,0 +1,3 @@
+kind: Infrastructure
+body: Replace the archived DigiCert Software Trust Manager setup action in the Windows release job with an inline install that checks the installer's Authenticode signature.
+time: 2026-11-30T00:00:00Z
