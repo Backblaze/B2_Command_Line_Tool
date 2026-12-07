@@ -13,6 +13,7 @@ import subprocess
 
 import pytest
 
+from b2._internal import console_tool
 from test.helpers import skip_on_windows
 from test.unit.console_tool.test_command_regressions import run_no_traceback
 
@@ -114,8 +115,9 @@ Download finished
     'umask, expected_mode',
     [
         (0o022, 0o644),  # a normal umask keeps the usual readable download
+        (0o002, 0o664),  # a group-writable umask is honored (it was always 0644 before)
         (0o077, 0o600),  # a private umask keeps the collision file private (the old bug)
-        (0o200, 0o644),  # an owner-write-stripping umask must not break the reopen/download
+        (0o200, 0o666),  # an owner-write-stripping umask must not break the reopen/download
     ],
 )
 def test_collision_download_respects_umask(b2_cli, uploaded_file, tmp_path, umask, expected_mode):
@@ -127,19 +129,82 @@ def test_collision_download_respects_umask(b2_cli, uploaded_file, tmp_path, umas
     previous_umask = os.umask(umask)
     try:
         b2_cli.run(['file', 'download', '--quiet', 'b2id://9999', str(destination)])
-        umask_after = os.umask(umask)  # the download must restore the process umask
-        os.umask(umask_after)
     finally:
         os.umask(previous_umask)
 
-    assert umask_after == umask, f'download left the process umask at {oct(umask_after)}'
     output = next(path for path in destination.iterdir() if path != existing)
     # The download must succeed (it reopens the file to write, so it must stay
     # owner-writable even under an owner-write-stripping umask) ...
     assert existing.read_text() == 'original'
     assert output.read_text() == uploaded_file['content']
-    # ... and match an ordinary download's umask-respecting mode, never a fixed 0644.
+    # ... and get the umask-filtered 0666 an ordinary download gets, never a fixed 0644.
     assert output.stat().st_mode & 0o777 == expected_mode
+
+
+@skip_on_windows(reason='POSIX permission bits and symlinks required')
+def test_collision_download_never_touches_process_umask(
+    b2_cli, uploaded_file, tmp_path, monkeypatch
+):
+    """Reading the umask means setting it, which races with other threads creating files."""
+    destination = tmp_path / 'downloads'
+    destination.mkdir()
+    (destination / uploaded_file['fileName']).write_text('original')
+
+    def forbidden_umask(*args, **kwargs):
+        raise AssertionError('os.umask must not be called: it is process-global and racy')
+
+    monkeypatch.setattr(os, 'umask', forbidden_umask)
+
+    b2_cli.run(['file', 'download', '--quiet', 'b2id://9999', str(destination)])
+
+
+@skip_on_windows(reason='POSIX permission bits and symlinks required')
+def test_collision_download_does_not_follow_planted_symlink(
+    b2_cli, uploaded_file, tmp_path, monkeypatch
+):
+    """A symlink already at the candidate name must be skipped, never chmod'ed or written."""
+    destination = tmp_path / 'downloads'
+    destination.mkdir()
+    (destination / uploaded_file['fileName']).write_text('original')
+
+    victim = tmp_path / 'victim'
+    victim.write_text('secret')
+    victim.chmod(0o600)
+    stem, suffix = os.path.splitext(uploaded_file['fileName'])
+    (destination / f'{stem}deadbeef{suffix}').symlink_to(victim)
+
+    tokens = iter(['deadbeef'])
+    monkeypatch.setattr(
+        console_tool.secrets, 'token_hex', lambda n: next(tokens, None) or 'cafef00d'
+    )
+    previous_umask = os.umask(0o022)
+    try:
+        b2_cli.run(['file', 'download', '--quiet', 'b2id://9999', str(destination)])
+    finally:
+        os.umask(previous_umask)
+
+    assert victim.read_text() == 'secret'
+    assert victim.stat().st_mode & 0o777 == 0o600
+    output = destination / f'{stem}cafef00d{suffix}'
+    assert output.read_text() == uploaded_file['content']
+    assert not output.is_symlink()
+
+
+def test_collision_download_gives_up_when_every_candidate_name_is_taken(
+    b2_cli, uploaded_file, tmp_path, monkeypatch
+):
+    destination = tmp_path / 'downloads'
+    destination.mkdir()
+    (destination / uploaded_file['fileName']).write_text('original')
+    stem, suffix = os.path.splitext(uploaded_file['fileName'])
+    (destination / f'{stem}aaaaaaaa{suffix}').write_text('taken')
+    monkeypatch.setattr(console_tool.secrets, 'token_hex', lambda n: 'aaaaaaaa')
+
+    b2_cli.run(
+        ['file', 'download', '--quiet', 'b2id://9999', str(destination)],
+        expected_stderr=f'ERROR: Unable to create a unique download file name in {destination}\n',
+        expected_status=1,
+    )
 
 
 @pytest.mark.parametrize('command', ['uri', 'id', 'name'])
