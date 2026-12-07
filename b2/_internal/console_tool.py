@@ -13,7 +13,7 @@
 from __future__ import annotations
 
 import copy
-import tempfile
+import secrets
 import warnings
 
 from b2._internal._cli.autocomplete_cache import AUTOCOMPLETE  # noqa
@@ -179,17 +179,8 @@ logger = logging.getLogger(__name__)
 
 SEPARATOR = '=' * 40
 
-# Reading the process umask requires temporarily setting it, which is process-global;
-# serialize it so concurrent downloads cannot leave the umask at the probe value.
-_UMASK_LOCK = threading.Lock()
-
-
-def _read_umask() -> int:
-    with _UMASK_LOCK:
-        value = os.umask(0o077)
-        os.umask(value)
-    return value
-
+# Attempts to find an unused random file name when the download target already exists.
+_UNIQUE_DOWNLOAD_NAME_ATTEMPTS = 100
 
 # Enable to get 0.* behavior in the command-line tool.
 # Disable for 1.* behavior.
@@ -2084,27 +2075,37 @@ class DownloadCommand(
         file_name = file_name_as_path.stem
         file_extension = file_name_as_path.suffix
 
-        # Default permissions are: readable and writable by this user only, executable by noone.
-        # The uniquely named file is retained after a successful download.
-        fd_handle, output_filepath_str = tempfile.mkstemp(
-            prefix=file_name,
-            suffix=file_extension,
-            dir=output_directory,
-        )
-        self._temporary_download_path = pathlib.Path(output_filepath_str)
-        # Give the file the permissions of an ordinary (non-collision) download: owner
-        # read/write always (the download reopens the path to write, so it must stay
-        # owner-writable) and group/other read only if the umask allows, instead of the
-        # previous unconditional 0644 that ignored the umask. Set the mode on the open
-        # mkstemp descriptor (fchmod) rather than by path, so a symlink swapped in at the
-        # path cannot redirect the permission change to another file.
-        if hasattr(os, 'fchmod'):
-            os.fchmod(fd_handle, 0o600 | (0o044 & ~_read_umask()))
-        # Close the handle, so the file is not locked.
-        # This file is no longer 100% "safe", but that's acceptable.
-        os.close(fd_handle)
+        # Create the uniquely named file atomically with O_EXCL, which fails on any existing
+        # path (symlinks included) instead of reusing or following it, with the ordinary
+        # download mode (0666); the kernel filters it by the process umask, so we never read
+        # or change the process-global umask. This protects only the create step: the download
+        # itself reopens the path by name to write. The file is retained after a successful
+        # download.
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_BINARY', 0)
+        for _ in range(_UNIQUE_DOWNLOAD_NAME_ATTEMPTS):
+            candidate = output_directory / f'{file_name}{secrets.token_hex(4)}{file_extension}'
+            try:
+                fd_handle = os.open(candidate, flags, 0o666)
+            except FileExistsError:
+                continue
+            break
+        else:
+            raise CommandError(
+                f'Unable to create a unique download file name in {output_directory}'
+            )
+        self._temporary_download_path = candidate
+        try:
+            # The download reopens the path to write, so the file must stay owner-writable even
+            # under an owner-write-stripping umask. Widen it through the open handle only.
+            if hasattr(os, 'fchmod'):
+                mode = stat.S_IMODE(os.fstat(fd_handle).st_mode)
+                if not mode & stat.S_IWUSR:
+                    os.fchmod(fd_handle, mode | stat.S_IWUSR | stat.S_IRUSR)
+        finally:
+            # Close the handle, so the file is not locked.
+            os.close(fd_handle)
 
-        return pathlib.Path(output_filepath_str)
+        return candidate
 
 
 class FileDownloadBase(
