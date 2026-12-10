@@ -22,6 +22,7 @@ from unittest.mock import Mock
 import platformdirs
 import pytest
 
+from b2._internal._cli import update_notice
 from b2._internal.version import VERSION
 
 NOTICE = (
@@ -36,7 +37,7 @@ class Terminal(io.StringIO):
 
 
 @pytest.fixture
-def invocation(monkeypatch, tmp_path, cli_version, console_tool_class, mock_signal):
+def terminal_invocation(monkeypatch, tmp_path, cli_version, console_tool_class, mock_signal):
     registry = importlib.import_module(f'b2._internal.{cli_version}.registry')
     # A real version command needs an account-info object but no credentials or service.
     monkeypatch.setattr(console_tool_class, '_initialize_b2_api', Mock())
@@ -62,6 +63,7 @@ def invocation(monkeypatch, tmp_path, cli_version, console_tool_class, mock_sign
     connection_type.return_value.getresponse.return_value = response = Mock(status=200)
     response.read.return_value = json.dumps({'info': {'version': '999.0'}}).encode()
     monkeypatch.setattr(http.client, 'HTTPSConnection', connection_type)
+    monkeypatch.setattr(update_notice.ssl, 'create_default_context', Mock())
 
     def run(*args, redirected=None):
         stdin, stdout, stderr = [
@@ -83,6 +85,20 @@ def invocation(monkeypatch, tmp_path, cli_version, console_tool_class, mock_sign
         return exit_status.value.code, stdout.getvalue(), stderr.getvalue()
 
     return run, connection_type
+
+
+@pytest.fixture
+def invocation(terminal_invocation, monkeypatch):
+    # Response and cache tests control the worker schedule and clock. The
+    # unresponsive-server test uses the real thread and deadline.
+    def immediate_worker(*, target, args, daemon):
+        return SimpleNamespace(start=lambda: target(*args))
+
+    monkeypatch.setattr(update_notice, 'threading', SimpleNamespace(Thread=immediate_worker))
+    monkeypatch.setattr(
+        update_notice, 'time', SimpleNamespace(time=time.time, monotonic=lambda: 0.0)
+    )
+    return terminal_invocation
 
 
 def test_interactive_cli_notifies_once_within_cache_window(invocation):
@@ -143,17 +159,17 @@ def test_network_failure_preserves_exit_status_and_output(invocation):
 @pytest.mark.parametrize('payload', [b'invalid JSON', b'{"info":{"version":"9\\nforged output"}}'])
 def test_invalid_response_cannot_write_to_stderr(invocation, payload):
     run, connection_type = invocation
-    connection_type.return_value.getresponse.return_value.read.return_value = payload
+    response = connection_type.return_value.getresponse.return_value
+    response.read.return_value = payload
     assert run() == run(redirected='stderr')
     connection_type.return_value.request.assert_called_once()
+    response.read.assert_called_once()
 
 
 def test_check_resumes_after_cache_expires(invocation, monkeypatch):
-    from b2._internal._cli import update_notice
-
     run, connection_type = invocation
-    clock = SimpleNamespace(time=lambda: 100_000, monotonic=time.monotonic)
-    monkeypatch.setattr(update_notice, 'time', clock)
+    clock = update_notice.time
+    monkeypatch.setattr(clock, 'time', lambda: 100_000)
 
     assert run()[2] == NOTICE
     clock.time = lambda: 100_000 + 24 * 60 * 60
@@ -171,8 +187,8 @@ def test_current_version_has_no_notice(invocation):
     connection_type.return_value.request.assert_called_once()
 
 
-def test_unresponsive_server_does_not_hold_cli_open(invocation):
-    run, connection_type = invocation
+def test_unresponsive_server_does_not_hold_cli_open(terminal_invocation):
+    run, connection_type = terminal_invocation
     started, release, finished = Event(), Event(), Event()
 
     def stall(*args, **kwargs):
@@ -193,8 +209,6 @@ def test_unresponsive_server_does_not_hold_cli_open(invocation):
 
 
 def test_response_received_after_deadline_is_ignored(invocation, monkeypatch):
-    from b2._internal._cli import update_notice
-
     run, connection_type = invocation
     clock = SimpleNamespace(time=time.time, monotonic=lambda: 0.0)
     monkeypatch.setattr(update_notice, 'time', clock)
@@ -210,9 +224,7 @@ def test_response_received_after_deadline_is_ignored(invocation, monkeypatch):
 
 
 def test_interrupting_the_optional_wait_is_silent(monkeypatch):
-    from b2._internal._cli.update_notice import UpdateNotice
-
-    notice = UpdateNotice(VERSION)
+    notice = update_notice.UpdateNotice(VERSION)
     monkeypatch.setattr(notice.result, 'get', Mock(side_effect=KeyboardInterrupt))
     stderr = io.StringIO()
     try:
