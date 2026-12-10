@@ -12,6 +12,7 @@
 from b2._internal.b2v4.registry import *  # noqa
 from b2._internal._cli.b2api import _get_b2api_for_profile
 from b2._internal.arg_parser import enable_camel_case_arguments
+from b2._internal.console_tool import main as _main
 from .rm import Rm, B2URIMustPointToFolderMixin
 from .sync import Sync
 
@@ -28,21 +29,7 @@ class ConsoleTool(ConsoleTool):
 
 
 def main() -> None:
-    # this is a copy of v4 `main()` but with custom console tool class
-
-    ct = ConsoleTool(stdout=sys.stdout, stderr=sys.stderr)
-    exit_status = ct.run_command(sys.argv)
-    logger.info('\\\\ %s %s %s //', SEPARATOR, ('exit=%s' % exit_status).center(8), SEPARATOR)
-
-    # I haven't tracked down the root cause yet, but in Python 2.7, the futures
-    # packages is hanging on exit sometimes, waiting for a thread to finish.
-    # This happens when using sync to upload files.
-    sys.stdout.flush()
-    sys.stderr.flush()
-
-    logging.shutdown()
-
-    os._exit(exit_status)
+    _main(ConsoleTool)
 
 
 class Ls(B2URIMustPointToFolderMixin, B2URIBucketNFolderNameArgMixin, BaseLs):

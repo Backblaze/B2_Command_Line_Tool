@@ -163,6 +163,7 @@ from b2._internal._cli.const import (
 from b2._internal._cli.obj_dumps import readable_yaml_dump
 from b2._internal._cli.obj_loads import validated_loads
 from b2._internal._cli.shell import detect_shell, resolve_short_call_name
+from b2._internal._cli.update_notice import UpdateNotice
 from b2._internal._utils.uri import B2URI, B2FileIdURI, B2URIAdapter, B2URIBase
 from b2._internal.arg_parser import B2ArgumentParser, add_normalized_argument
 from b2._internal.class_registry import ClassRegistry
@@ -5799,12 +5800,22 @@ class ConsoleTool:
                 )
         return self.stdout.isatty()
 
-    def run_command(self, argv):
+    def run_command(self, argv, *, check_for_updates=False):
         signal.signal(signal.SIGINT, keyboard_interrupt_handler)
         self.b2_binary_name = resolve_b2_bin_call_name(argv)
         parser = B2.create_parser(name=self.b2_binary_name, b2_binary_name=self.b2_binary_name)
         AUTOCOMPLETE.cache_and_autocomplete(parser)
         args = parser.parse_args(argv[1:])
+
+        notice = None
+        if check_for_updates and not getattr(args, 'quiet', False):
+            notice = UpdateNotice.start(VERSION, sys.stdin, self.stdout, self.stderr)
+        exit_status = self._run_command(args, argv)
+        if notice is not None and exit_status == 0:
+            notice.write_to(self.stderr)
+        return exit_status
+
+    def _run_command(self, args, argv):
         handlers_before = list(logging.root.handlers)
         try:
             self._setup_logging(args, argv)
@@ -6021,9 +6032,9 @@ class ConsoleTool:
 get_parser = functools.partial(B2.create_parser, for_docs=True)
 
 
-def main():
-    ct = ConsoleTool(stdout=sys.stdout, stderr=sys.stderr)
-    exit_status = ct.run_command(sys.argv)
+def main(console_tool_class=ConsoleTool):
+    ct = console_tool_class(stdout=sys.stdout, stderr=sys.stderr)
+    exit_status = ct.run_command(sys.argv, check_for_updates=True)
     logger.info('\\\\ %s %s %s //', SEPARATOR, ('exit=%s' % exit_status).center(8), SEPARATOR)
 
     # I haven't tracked down the root cause yet, but in Python 2.7, the futures
