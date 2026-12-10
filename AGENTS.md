@@ -108,6 +108,7 @@ These recur in review feedback (collected in draft PR #1193).
 - The person directing an agent owns its PR and fixes what it breaks.
 - Skill for operating the CLI: [.claude/skills/b2-cli/SKILL.md](.claude/skills/b2-cli/SKILL.md).
 - Releases: [RELEASE.md](RELEASE.md). Security reports: [SECURITY.md](SECURITY.md).
+- Ship security or bug-fix patches separately from breaking changes; release the patch first.
 
 ## Verifying your work
 

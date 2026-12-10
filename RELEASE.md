@@ -72,6 +72,9 @@ through hatch-vcs; do not edit a version number in `pyproject.toml`.
    `RELEASE_FIXES_ADVISORIES` to its GHSA ID for the gate, have a code owner confirm the fix, and
    publish that advisory after the release. Never put an unpublished advisory description in a
    public PR.
+
+   A security or bug-fix patch never ships bundled with a breaking change. If both are ready, cut
+   the patch release first and alone; the breaking change follows in its own release.
 3. Update the main usage string in `README.md` from `b2 --help` and commit that update before
    running `make_release_commit`, which requires a clean checkout. Use this consistent extraction command:
 
