@@ -182,8 +182,14 @@ def bucket_factory(bucket_manager):
         return bucket
 
     yield create_bucket
+    errors = []
     for bucket in reversed(created_buckets):
-        bucket_manager.clean_bucket(bucket)
+        try:
+            bucket_manager.clean_bucket(bucket)
+        except Exception as error:
+            errors.append(error)
+    if errors:
+        raise errors[0]
 
 
 @pytest.fixture(scope='function')  # , autouse=True)

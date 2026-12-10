@@ -42,3 +42,32 @@ def test_bucket_factory_creates_buckets_on_demand_and_deletes_them(simulated_buc
         next(factory)  # fixture teardown
 
     assert b2_api.list_buckets() == []
+
+
+def test_bucket_factory_cleans_remaining_buckets_when_one_cleanup_fails(
+    simulated_bucket_manager, monkeypatch
+):
+    factory = bucket_factory.__wrapped__(simulated_bucket_manager)
+    create_bucket = next(factory)
+
+    first_bucket = create_bucket()
+    second_bucket = create_bucket()
+
+    clean_bucket = simulated_bucket_manager.clean_bucket
+    cleaned = []
+
+    def failing_clean_bucket(bucket):
+        cleaned.append(bucket.name)
+        if bucket.name == second_bucket.name:
+            raise RuntimeError('cleanup failed')
+        clean_bucket(bucket)
+
+    monkeypatch.setattr(simulated_bucket_manager, 'clean_bucket', failing_clean_bucket)
+
+    with pytest.raises(RuntimeError, match='cleanup failed'):
+        next(factory)  # fixture teardown
+
+    assert cleaned == [second_bucket.name, first_bucket.name]
+    assert [bucket.name for bucket in simulated_bucket_manager.b2_api.list_buckets()] == [
+        second_bucket.name
+    ]
