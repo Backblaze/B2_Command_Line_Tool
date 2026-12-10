@@ -125,6 +125,14 @@ or by mounting local files in the docker container:
 docker run --rm -v b2:/root -v /home/user/path/to/data:/data backblazeit/b2:latest b2v5 file upload bucket_name /data/source_file.txt target_file_name
 ```
 
+### Update notices
+
+When you run the CLI in a terminal, it checks PyPI for updates at most once every 24 hours.
+If a newer version is available, the CLI prints a notice to stderr. Set the
+`B2_NO_UPDATE_CHECK` environment variable to any value, including an empty string, to
+disable the check. The CLI also skips the check in CI, with `--quiet`, or when an
+input or output stream is redirected.
+
 ## ApiVer CLI versions (`b2` vs `b2v3`, `b2v4`, `b2v5`, etc.)
 
 Summary:
