@@ -1,0 +1,3 @@
+kind: Changed
+body: Replace `rst2ansi` and the `docutils` runtime dependency with `rich` and `rich-rst` for CLI help rendering; piped `--help` output no longer emits ANSI escape sequences.
+time: 2026-12-11T23:55:00-05:00
