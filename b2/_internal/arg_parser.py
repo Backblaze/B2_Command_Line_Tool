@@ -12,13 +12,13 @@ from __future__ import annotations
 import argparse
 import contextlib
 import functools
+import io
 import locale
+import os
 import re
 import sys
 import textwrap
 import unittest.mock
-
-from rst2ansi import rst2ansi
 
 try:
     getencoding = locale.getencoding
@@ -26,6 +26,63 @@ except AttributeError:  # Python <=3.10
 
     def getencoding():
         return locale.getdefaultlocale()[1]
+
+
+class _EncodedStringIO(io.StringIO):
+    """StringIO buffer exposing stdout's encoding and TTY state to Rich Console."""
+
+    def __init__(self, encoding: str, is_tty: bool):
+        super().__init__()
+        self._encoding = encoding
+        self._is_tty = is_tty
+
+    @property
+    def encoding(self) -> str:
+        return self._encoding
+
+    def isatty(self) -> bool:
+        return self._is_tty
+
+
+def _is_stdout_tty() -> bool:
+    try:
+        return bool(sys.stdout.isatty())
+    except (AttributeError, ValueError, OSError):
+        return False
+
+
+def _render_rst(markup: str, encoding: str, is_tty: bool) -> str:
+    # Lazy imports avoid loading rich, pygments, and rich_rst's vendored docutils
+    # during normal CLI invocations when help is never requested.
+    from rich.console import Console, detect_legacy_windows
+    from rich.panel import Panel
+    from rich.syntax import Syntax
+    from rich_rst import RestructuredText
+
+    class _HelpConsole(Console):
+        def render(self, renderable, options=None):
+            if isinstance(renderable, Panel) and isinstance(renderable.renderable, Syntax):
+                renderable.renderable.word_wrap = True
+                if renderable.title == 'text (default)':
+                    renderable.title = None
+            return super().render(renderable, options)
+
+    width = None
+    columns_env = os.environ.get('COLUMNS')
+    if columns_env is not None:
+        try:
+            if int(columns_env) <= 0:
+                width = 80
+        except ValueError:
+            pass
+
+    # Console(file=StringIO) bypasses Win32 legacy console rendering and would emit
+    # raw ANSI escapes into the string buffer on legacy Windows consoles.
+    force_terminal = False if detect_legacy_windows() else None
+    buf = _EncodedStringIO(encoding=encoding, is_tty=is_tty)
+    console = _HelpConsole(file=buf, width=width, force_terminal=force_terminal, safe_box=True)
+    console.print(RestructuredText(markup, default_lexer='text'))
+    return buf.getvalue().rstrip()
 
 
 class B2RawTextHelpFormatter(argparse.RawTextHelpFormatter):
@@ -122,19 +179,31 @@ class B2ArgumentParser(argparse.ArgumentParser):
     def description(self, value):
         self._raw_description = value
 
+    _NON_UTF8_FALLBACK_TRANSLATION = str.maketrans(
+        {
+            '\u2022': '*',
+            '\u2218': 'o',
+            '\u25e6': 'o',
+            '\u25aa': '-',
+            '\u258c': '|',
+            '\u2014': '--',
+        }
+    )
+
     def _encode_description(self, value: str):
         if self._for_docs:
             return textwrap.dedent(value)
-        else:
-            encoding = self._get_encoding()
-            try:
-                return rst2ansi(value.encode(encoding), output_encoding=encoding)
-            except SystemError:
-                # FALLBACK(PARSER): rst2ansi can raise SystemError on Python 3.14+ due to
-                # buffer overflow bug in get_terminal_size ioctl call.
-                # See: https://github.com/Backblaze/B2_Command_Line_Tool/issues/1119
-                # TODO-REMOVE-BY: When rst2ansi is updated or replaced
-                return textwrap.dedent(value)
+
+        encoding = self._get_encoding()
+        rendered = _render_rst(textwrap.dedent(value), encoding=encoding, is_tty=_is_stdout_tty())
+        try:
+            rendered.encode(encoding, 'strict')
+        except UnicodeEncodeError:
+            # rich-rst emits Unicode bullets, blockquote bars, and dashes regardless of
+            # console encoding; downgrade them so non-UTF-8 terminals do not fail.
+            rendered = rendered.translate(self._NON_UTF8_FALLBACK_TRANSLATION)
+            rendered = rendered.encode(encoding, 'replace').decode(encoding)
+        return rendered
 
     def _get_short_description(self) -> str:
         if not self._raw_description:
