@@ -4566,7 +4566,8 @@ class License(Command):  # pragma: no cover
     # overrides to the license text extracted by piplicenses.
     # Thanks to this set, we make sure the module is still used
     # PTable is used on versions below Python 3.11
-    MODULES_TO_OVERRIDE_LICENSE_TEXT = {'b2sdk', 'rich-rst', 'markdown-it-py'}
+    # markdown-it-py is a transitive dependency omitted by older supported rich versions
+    MODULES_TO_OVERRIDE_LICENSE_TEXT = {'b2sdk', 'rich-rst'}
 
     LICENSES = {
         'argcomplete': 'https://raw.githubusercontent.com/kislyuk/argcomplete/develop/LICENSE.rst',
@@ -4732,7 +4733,10 @@ class License(Command):  # pragma: no cover
                     for f in (dist.files or ())
                     if len(f.parts) >= 2
                     and f.parts[0].endswith('.dist-info')
-                    and f.parts[1] == 'licenses'
+                    and (
+                        f.parts[1] == 'licenses'
+                        or (len(f.parts) == 2 and f.parts[1].upper().startswith('LICENSE'))
+                    )
                 ),
                 key=str,
             )

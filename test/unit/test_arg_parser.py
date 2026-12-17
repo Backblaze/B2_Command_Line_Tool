@@ -231,6 +231,9 @@ def test_get_short_description_empty(description: str | None, expected: str):
 
 
 def test_get_short_description_renders_first_non_empty_line(monkeypatch):
+    for var in ('NO_COLOR', 'FORCE_COLOR', 'TTY_COMPATIBLE'):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv('COLUMNS', '80')
     monkeypatch.setattr(sys, 'stdout', _DummyStream(encoding='utf-8', is_tty=False))
     parser = B2ArgumentParser(description=_SAMPLE_RST_DESCRIPTION)
     short = parser._get_short_description()
@@ -239,6 +242,8 @@ def test_get_short_description_renders_first_non_empty_line(monkeypatch):
 
 
 def test_encode_description_handles_closed_stdout_and_zero_columns(monkeypatch):
+    for var in ('NO_COLOR', 'FORCE_COLOR', 'TTY_COMPATIBLE'):
+        monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv('COLUMNS', '0')
     monkeypatch.setattr(sys, 'stdout', _DummyStream(encoding='utf-8', closed=True))
     parser = B2ArgumentParser(description=_SAMPLE_RST_DESCRIPTION)
