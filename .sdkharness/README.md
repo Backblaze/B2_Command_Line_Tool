@@ -31,7 +31,8 @@ python -m venv .venv && . .venv/bin/activate && pip install -e .
 
 # 2. A local simulator (any one of these; it needs access to backblaze-labs/b2-simulator)
 git clone https://github.com/backblaze-labs/b2-simulator /tmp/b2-simulator
-node /tmp/b2-simulator/bin/simulator/serve.mjs --control > /tmp/sim.out 2>&1 &    # prints the URLs
+node /tmp/b2-simulator/bin/simulator/serve.mjs --control \
+  --recommended-part-size 5000000 > /tmp/sim.out 2>&1 &    # prints the URLs
 SIM_PID=$!
 # ...or use the simulator embedded in the harness: sdkharness/bin/simulator/serve.mjs
 
@@ -53,6 +54,16 @@ api.authorize_account('test-key-id', 'test-key', realm=os.environ['SDKHARNESS_SI
 api.create_bucket('sdkharness-conformance', 'allPrivate')
 PY
 ```
+
+The multipart fixtures use a 16 MiB payload. Start their simulator with
+`--recommended-part-size 5000000`, as above, so the SDK planner selects multipart.
+The CLI's `--min-part-size` sets a lower bound; it does not override the account's
+recommended part size. With the default 100,000,000-byte recommendation, this
+payload uses a small upload and the multipart metadata assertion fails.
+
+Apply the same fixture setting when another runner starts the simulator.
+Keep the existing multipart digest and download assertions. The setting changes
+the local test fixture; it does not change the CLI or B2's protocol requirements.
 
 The standalone simulator also exports the same values as `B2SIM_URL`,
 `B2SIM_HTTPS_URL`, `B2SIM_CONTROL_URL` and `B2SIM_CA` (its `bin/lib/simulator.sh`
