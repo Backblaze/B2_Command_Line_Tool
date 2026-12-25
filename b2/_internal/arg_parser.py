@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import difflib
 import functools
 import locale
 import re
@@ -144,6 +145,18 @@ class B2ArgumentParser(argparse.ArgumentParser):
             if cleaned_line:
                 return self._encode_description(cleaned_line)
         return ''
+
+    def _check_value(self, action, value):
+        try:
+            super()._check_value(action, value)
+        except argparse.ArgumentError as exc:
+            if isinstance(action, argparse._SubParsersAction):
+                matches = difflib.get_close_matches(value, action.choices, n=1)
+                if matches:
+                    raise argparse.ArgumentError(
+                        action, f'{exc.message}\nDid you mean {matches[0]!r}?'
+                    ) from exc
+            raise
 
     def error(self, message):
         self.print_help()
