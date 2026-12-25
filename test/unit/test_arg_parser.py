@@ -101,6 +101,158 @@ def test_help_in_non_utf8_terminal(command_name: str, monkeypatch):
         )
 
 
+class _DummyStream:
+    def __init__(self, encoding: str, is_tty: bool = False, closed: bool = False):
+        self.encoding = encoding
+        self._is_tty = is_tty
+        self._closed = closed
+
+    def isatty(self) -> bool:
+        if self._closed:
+            raise ValueError('I/O operation on closed file')
+        return self._is_tty
+
+
+_LONG_EXAMPLE_TAIL = '--webhook-url https://example.com/webhook/tail'
+_SAMPLE_RST_DESCRIPTION = f"""
+    Summary with ``--flag`` option.
+
+    * First bullet item
+
+      - Nested bullet item
+
+        * Deeply nested bullet item
+
+        Indented blockquote text.
+
+    Example::
+
+        b2 bucket notification-rule create myBucket ruleName --event-type "b2:ObjectCreated:*" {_LONG_EXAMPLE_TAIL}
+
+    .. note::
+
+        Be careful with this option.
+
+    .. warning::
+
+        This warning renders cleanly too.
+"""
+
+
+@pytest.mark.parametrize('encoding', ['ascii', 'cp1252', 'latin-1'])
+def test_encode_description_non_utf8_encodings(encoding: str, monkeypatch):
+    monkeypatch.setenv('COLUMNS', '80')
+    monkeypatch.setattr(sys, 'stdout', _DummyStream(encoding=encoding, is_tty=False))
+    parser = B2ArgumentParser(description=_SAMPLE_RST_DESCRIPTION)
+    rendered = parser.description
+
+    rendered.encode(encoding, 'strict')
+    assert '?' not in rendered
+    assert '.. note::' not in rendered
+    assert '.. warning::' not in rendered
+    assert '``--flag``' not in rendered
+    assert 'python (default)' not in rendered
+    assert 'text (default)' not in rendered
+    assert '--flag' in rendered
+    assert 'First bullet item' in rendered
+    assert 'Nested bullet item' in rendered
+    assert 'Deeply nested bullet item' in rendered
+    assert 'Indented blockquote text.' in rendered
+    assert 'https://example.com/webhook/tail' in rendered
+    assert 'Be careful with this option.' in rendered
+    assert 'This warning renders cleanly too.' in rendered
+
+
+def test_encode_description_for_docs_preserves_raw_rst():
+    parser = B2ArgumentParser(description=_SAMPLE_RST_DESCRIPTION, for_docs=True)
+    rendered = parser.description
+
+    assert '.. note::' in rendered
+    assert '``--flag``' in rendered
+
+
+@pytest.mark.parametrize(
+    'is_tty, env_overrides, legacy_windows, expect_ansi',
+    [
+        (False, {}, False, False),
+        (True, {}, False, True),
+        (True, {'TERM': 'dumb'}, False, False),
+        (True, {}, True, False),
+    ],
+)
+def test_encode_description_ansi_controls(
+    is_tty: bool,
+    env_overrides: dict[str, str],
+    legacy_windows: bool,
+    expect_ansi: bool,
+    monkeypatch,
+):
+    import rich.console
+
+    for var in ('NO_COLOR', 'FORCE_COLOR', 'TTY_COMPATIBLE'):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv('TERM', 'xterm-256color')
+    for key, value in env_overrides.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(rich.console, 'detect_legacy_windows', lambda: legacy_windows)
+    monkeypatch.setattr(sys, 'stdout', _DummyStream(encoding='utf-8', is_tty=is_tty))
+
+    parser = B2ArgumentParser(description=_SAMPLE_RST_DESCRIPTION)
+    rendered = parser.description
+
+    assert ('\x1b[' in rendered) is expect_ansi
+
+
+def test_encode_description_no_color_suppresses_color_codes(monkeypatch):
+    import re
+
+    import rich.console
+
+    for var in ('FORCE_COLOR', 'TTY_COMPATIBLE'):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv('TERM', 'xterm-256color')
+    monkeypatch.setenv('NO_COLOR', '1')
+    monkeypatch.setattr(rich.console, 'detect_legacy_windows', lambda: False)
+    monkeypatch.setattr(sys, 'stdout', _DummyStream(encoding='utf-8', is_tty=True))
+
+    parser = B2ArgumentParser(description=_SAMPLE_RST_DESCRIPTION)
+    rendered = parser.description
+
+    # Per no-color.org and Rich semantics, NO_COLOR suppresses foreground/background color SGR
+    # codes (30-39, 40-49, 90-97, 100-107) while still allowing non-color styles like bold.
+    color_sgr = re.compile(r'\x1b\[[0-9;]*(?:3[0-9]|4[0-9]|9[0-7]|10[0-7])(?:;[0-9;]*)*m')
+    assert color_sgr.search(rendered) is None
+
+
+@pytest.mark.parametrize('description, expected', [(None, ''), ('', ''), ('   \n  ', '')])
+def test_get_short_description_empty(description: str | None, expected: str):
+    parser = B2ArgumentParser(description=description)
+    assert parser._get_short_description() == expected
+
+
+def test_get_short_description_renders_first_non_empty_line(monkeypatch):
+    for var in ('NO_COLOR', 'FORCE_COLOR', 'TTY_COMPATIBLE'):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv('COLUMNS', '80')
+    monkeypatch.setattr(sys, 'stdout', _DummyStream(encoding='utf-8', is_tty=False))
+    parser = B2ArgumentParser(description=_SAMPLE_RST_DESCRIPTION)
+    short = parser._get_short_description()
+
+    assert short == 'Summary with --flag option.'
+
+
+def test_encode_description_handles_closed_stdout_and_zero_columns(monkeypatch):
+    for var in ('NO_COLOR', 'FORCE_COLOR', 'TTY_COMPATIBLE'):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv('COLUMNS', '0')
+    monkeypatch.setattr(sys, 'stdout', _DummyStream(encoding='utf-8', closed=True))
+    parser = B2ArgumentParser(description=_SAMPLE_RST_DESCRIPTION)
+    rendered = parser.description
+
+    assert 'Summary with --flag option.' in rendered
+    assert 'https://example.com/webhook/tail' in rendered
+
+
 @pytest.mark.parametrize(
     'timestamp, expected_millis',
     [

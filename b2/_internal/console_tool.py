@@ -28,6 +28,7 @@ import dataclasses
 import datetime
 import functools
 import getpass
+import importlib.metadata
 import io
 import json
 import locale
@@ -53,7 +54,6 @@ from typing import Any, BinaryIO
 
 import b2sdk
 import requests
-import rst2ansi
 from b2sdk.v3 import (
     ALL_CAPABILITIES,
     B2_ACCOUNT_INFO_DEFAULT_FILE,
@@ -4683,7 +4683,8 @@ class License(Command):  # pragma: no cover
     # overrides to the license text extracted by piplicenses.
     # Thanks to this set, we make sure the module is still used
     # PTable is used on versions below Python 3.11
-    MODULES_TO_OVERRIDE_LICENSE_TEXT = {'rst2ansi', 'b2sdk'}
+    # markdown-it-py is a transitive dependency omitted by older supported rich versions
+    MODULES_TO_OVERRIDE_LICENSE_TEXT = {'b2sdk', 'rich-rst'}
 
     LICENSES = {
         'argcomplete': 'https://raw.githubusercontent.com/kislyuk/argcomplete/develop/LICENSE.rst',
@@ -4836,13 +4837,28 @@ class License(Command):  # pragma: no cover
     def _get_single_license(self, module_dict: dict):
         license_ = module_dict['LicenseText']
         module_name = module_dict['Name']
-        if module_name == 'rst2ansi':
-            # this one module is problematic, we need to extract the license text from its docstring
-            assert license_ == piplicenses.LICENSE_UNKNOWN  # let's make sure they didn't fix it
-            license_ = rst2ansi.__doc__
-            assert 'MIT License' in license_  # let's make sure the license is still there
-        elif module_name == 'b2sdk':
+        if module_name == 'b2sdk':
             license_ = (pathlib.Path(b2sdk.__file__).parent / 'LICENSE').read_text()
+        elif module_name in ('rich-rst', 'markdown-it-py'):
+            # pip-licenses stops at the first matching license file in RECORD, missing
+            # rich-rst's MIT LICENSE (listed after _vendor/LICENSES.txt) and
+            # markdown-it-py's second license file.
+            dist = importlib.metadata.distribution(module_name)
+            license_files = sorted(
+                (
+                    f
+                    for f in (dist.files or ())
+                    if len(f.parts) >= 2
+                    and f.parts[0].endswith('.dist-info')
+                    and (
+                        f.parts[1] == 'licenses'
+                        or (len(f.parts) == 2 and f.parts[1].upper().startswith('LICENSE'))
+                    )
+                ),
+                key=str,
+            )
+            assert license_files, module_name
+            license_ = '\n\n'.join(f.read_text(encoding='utf-8').strip() for f in license_files)
         else:
             license_url = self.LICENSES.get(module_name) or self.LICENSES.get(
                 module_dict.get('URL')
