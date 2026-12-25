@@ -1,0 +1,3 @@
+kind: Added
+body: Add a no-input option to account authorization and report missing credentials without a traceback.
+time: 2026-12-25T11:30:58.3121-06:00

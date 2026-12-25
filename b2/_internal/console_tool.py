@@ -1442,15 +1442,30 @@ class AccountAuthorizeBase(Command):
         # These are not documented in the usage string.
         realm = self._get_user_requested_realm(args)
 
-        if args.applicationKeyId is None:
-            args.applicationKeyId = os.environ.get(B2_APPLICATION_KEY_ID_ENV_VAR) or input(
-                'Backblaze application key ID: '
+        if getattr(args, 'no_input', False) and (
+            not (args.applicationKeyId or os.environ.get(B2_APPLICATION_KEY_ID_ENV_VAR))
+            or not (args.applicationKey or os.environ.get(B2_APPLICATION_KEY_ENV_VAR))
+        ):
+            self._print_stderr(
+                'ERROR: provide B2_APPLICATION_KEY_ID and B2_APPLICATION_KEY environment variables.'
             )
+            return 1
 
-        if args.applicationKey is None:
-            args.applicationKey = os.environ.get(B2_APPLICATION_KEY_ENV_VAR) or getpass.getpass(
-                'Backblaze application key: '
+        try:
+            if args.applicationKeyId is None:
+                args.applicationKeyId = os.environ.get(B2_APPLICATION_KEY_ID_ENV_VAR) or input(
+                    'Backblaze application key ID: '
+                )
+
+            if args.applicationKey is None:
+                args.applicationKey = os.environ.get(B2_APPLICATION_KEY_ENV_VAR) or getpass.getpass(
+                    'Backblaze application key: '
+                )
+        except EOFError:
+            self._print_stderr(
+                'ERROR: provide B2_APPLICATION_KEY_ID and B2_APPLICATION_KEY environment variables.'
             )
+            return 1
 
         status = self.authorize(args.applicationKeyId, args.applicationKey, realm)
         if status == 0:
@@ -5403,8 +5418,20 @@ class Account(Command):
 
 @Account.subcommands_registry.register
 class AccountAuthorize(AccountAuthorizeBase):
-    __doc__ = AccountAuthorizeBase.__doc__
+    __doc__ = (
+        AccountAuthorizeBase.__doc__
+        + """
+    Use ``--no-input`` to fail instead of prompting for missing credentials.
+    """
+    )
     COMMAND_NAME = 'authorize'
+
+    @classmethod
+    def _setup_parser(cls, parser):
+        parser.add_argument(
+            '--no-input', action='store_true', help='Do not prompt for credentials.'
+        )
+        super()._setup_parser(parser)
 
 
 @Account.subcommands_registry.register
