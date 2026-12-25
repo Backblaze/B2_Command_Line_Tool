@@ -1769,6 +1769,10 @@ class BucketCreateBase(DefaultSseMixin, LifecycleRulesMixin, Command):
     Optionally stores bucket info, CORS rules and lifecycle rules with the bucket.
     These can be given as JSON on the command line.
 
+    With ``--if-not-exists``, a bucket already owned by this account succeeds if its
+    type matches. Existing bucket settings are never changed. Looking up an existing
+    bucket requires the **listBuckets** capability.
+
     {DefaultSseMixin}
     {LifecycleRulesMixin}
 
@@ -1807,21 +1811,53 @@ class BucketCreateBase(DefaultSseMixin, LifecycleRulesMixin, Command):
         )
         add_bucket_name_argument(parser)
         parser.add_argument('bucketType', choices=CREATE_BUCKET_TYPES)
+        parser.add_argument(
+            '--if-not-exists',
+            action='store_true',
+            help='Succeed if this account already owns a bucket with the requested type; do not update it.',
+        )
 
         super()._setup_parser(parser)  # add parameters from the mixins
 
     def _run(self, args):
         encryption_setting = self._get_default_sse_setting(args)
-        bucket = self.api.create_bucket(
-            args.bucketName,
-            args.bucketType,
-            bucket_info=args.bucket_info,
-            cors_rules=args.cors_rules,
-            lifecycle_rules=args.lifecycle_rules,
-            default_server_side_encryption=encryption_setting,
-            is_file_lock_enabled=args.file_lock_enabled,
-            replication=args.replication and ReplicationConfiguration.from_dict(args.replication),
-        )
+        try:
+            bucket = self.api.create_bucket(
+                args.bucketName,
+                args.bucketType,
+                bucket_info=args.bucket_info,
+                cors_rules=args.cors_rules,
+                lifecycle_rules=args.lifecycle_rules,
+                default_server_side_encryption=encryption_setting,
+                is_file_lock_enabled=args.file_lock_enabled,
+                replication=args.replication
+                and ReplicationConfiguration.from_dict(args.replication),
+            )
+        except DuplicateBucketName as duplicate_error:
+            if not args.if_not_exists:
+                raise
+            try:
+                buckets = self.api.list_buckets(bucket_name=args.bucketName)
+            except B2Error:
+                raise duplicate_error from None
+            if not buckets:
+                raise duplicate_error
+            bucket = buckets[0]
+            if bucket.type_ != args.bucketType:
+                raise CommandError(
+                    f'Requested bucket type {args.bucketType} does not match existing bucket type {bucket.type_}.'
+                ) from duplicate_error
+            if (
+                args.bucket_info is not None
+                or args.cors_rules is not None
+                or args.lifecycle_rules is not None
+                or args.file_lock_enabled
+                or args.replication is not None
+                or args.default_server_side_encryption is not None
+            ):
+                self._print_stderr(
+                    'WARNING: Bucket already exists; creation settings were not applied.'
+                )
         self._print(bucket.id_, enforce_output=True)
         return 0
 
