@@ -111,14 +111,18 @@ from b2sdk.v3 import (
     validate_b2_file_name_as_path,
 )
 from b2sdk.v3.exception import (
+    AccessDenied,
     B2Error,
     BadFileInfo,
+    DuplicateBucketName,
     EmptyDirectory,
     FileNotPresent,
     MissingAccountData,
     NonExistentBucket,
     NotADirectory,
+    NotAllowedByAppKeyError,
     UnableToCreateDirectory,
+    Unauthorized,
 )
 from b2sdk.version import VERSION as b2sdk_version
 from tabulate import tabulate
@@ -1442,6 +1446,7 @@ class AccountAuthorizeBase(Command):
                 self._print_stderr(
                     'ERROR: application key has no listBuckets capability, which is required for the b2 command-line tool'
                 )
+                self._print_stderr(f'Try: {self.console_tool.b2_binary_name} account get')
                 return 1
             buckets = allowed['buckets']
             if buckets:
@@ -5879,6 +5884,14 @@ class ConsoleTool:
                 )
             else:
                 self._print_stderr(f'ERROR: {e}')
+                if type(e) is AccessDenied or isinstance(
+                    e, (Unauthorized, NotAllowedByAppKeyError)
+                ):
+                    self._print_stderr(f'Try: {self.b2_binary_name} account get')
+                elif isinstance(e, DuplicateBucketName):
+                    self._print_stderr(f'Try: {self.b2_binary_name} bucket list')
+                elif isinstance(e, FileNotPresent):
+                    self._print_stderr(f'Try: {self.b2_binary_name} ls')
             return 1
         except KeyboardInterrupt:
             logger.exception('ConsoleTool command interrupt')

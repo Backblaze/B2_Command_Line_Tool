@@ -528,7 +528,8 @@ class TestConsoleTool(BaseConsoleToolTest):
         self._run_command(
             ['account', 'authorize', 'appKeyId0', 'appKey0'],
             '',
-            'ERROR: application key has no listBuckets capability, which is required for the b2 command-line tool\n',
+            'ERROR: application key has no listBuckets capability, which is required for the b2 command-line tool\n'
+            'Try: b2 account get\n',
             1,
         )
 
@@ -2921,6 +2922,7 @@ class TestConsoleTool(BaseConsoleToolTest):
             "with capabilities 'listBuckets,readFiles', "
             "restricted to buckets ['restrictedBucket'], "
             "restricted to files that start with 'some/file/prefix/' (unauthorized)\n"
+            'Try: b2 account get\n'
         )
         self._run_command(
             ['key', 'create', 'goodKeyName-One', 'readFiles,listBuckets'],
@@ -2952,7 +2954,8 @@ class TestConsoleTool(BaseConsoleToolTest):
         self._run_command(
             ['account', 'authorize', 'appKeyId0', 'appKey0'],
             '',
-            'ERROR: application key has no listBuckets capability, which is required for the b2 command-line tool\n',
+            'ERROR: application key has no listBuckets capability, which is required for the b2 command-line tool\n'
+            'Try: b2 account get\n',
             1,
         )
 
