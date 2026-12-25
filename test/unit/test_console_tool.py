@@ -477,7 +477,7 @@ class TestConsoleTool(BaseConsoleToolTest):
             self._run_command(
                 ['bucket', 'create', '--if-not-exists', 'their-bucket', 'allPrivate'],
                 '',
-                'ERROR: Bucket name is already in use: their-bucket\n',
+                'ERROR: Bucket name is already in use: their-bucket\nTry: b2 bucket list\n',
                 1,
             )
         create_mock.assert_called_once()
@@ -496,7 +496,7 @@ class TestConsoleTool(BaseConsoleToolTest):
             self._run_command(
                 ['bucket', 'create', '--if-not-exists', 'my-bucket', 'allPrivate'],
                 '',
-                'ERROR: Bucket name is already in use: my-bucket\n',
+                'ERROR: Bucket name is already in use: my-bucket\nTry: b2 bucket list\n',
                 1,
             )
         create_mock.assert_called_once()
@@ -509,7 +509,7 @@ class TestConsoleTool(BaseConsoleToolTest):
             self._run_command(
                 ['bucket', 'create', 'my-bucket', 'allPrivate'],
                 '',
-                'ERROR: Bucket name is already in use: my-bucket\n',
+                'ERROR: Bucket name is already in use: my-bucket\nTry: b2 bucket list\n',
                 1,
             )
         lookup_mock.assert_not_called()

@@ -1,0 +1,3 @@
+kind: Infrastructure
+body: Use the installed argcomplete license text when generating package license output.
+time: 2026-12-25T13:21:21.099516-06:00

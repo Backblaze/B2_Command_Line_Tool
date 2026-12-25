@@ -9,6 +9,11 @@
 ######################################################################
 from __future__ import annotations
 
+import sqlite3
+from unittest.mock import patch
+
+import pytest
+
 from b2._internal._cli.b2api import _get_b2api_for_profile
 
 HTTP_SETTINGS = (
@@ -29,8 +34,30 @@ def _http_settings(monkeypatch, tmp_path, env: dict[str, str]) -> dict[str, obje
         monkeypatch.delenv(name, raising=False)
     for name, value in env.items():
         monkeypatch.setenv(name, value)
-    b2http = _get_b2api_for_profile().session.raw_api.b2_http
-    return {name: getattr(b2http, name) for name in HTTP_SETTINGS}
+    b2api = _get_b2api_for_profile()
+    try:
+        b2http = b2api.session.raw_api.b2_http
+        return {name: getattr(b2http, name) for name in HTTP_SETTINGS}
+    finally:
+        b2api.account_info.close()
+
+
+def test_http_settings_closes_account_info(monkeypatch, tmp_path):
+    connections = []
+    get_api = _get_b2api_for_profile
+
+    def capture_api():
+        api = get_api()
+        connections.append(api.account_info.thread_local.connection)
+        return api
+
+    with patch(__name__ + '._get_b2api_for_profile', side_effect=capture_api):
+        _http_settings(monkeypatch, tmp_path, {})
+    try:
+        with pytest.raises(sqlite3.ProgrammingError, match='closed database'):
+            connections[0].execute('SELECT 1')
+    finally:
+        connections[0].close()
 
 
 def test_shipped_cli_does_not_change_http_limits_for_a_fork_in_ci(monkeypatch, tmp_path):
