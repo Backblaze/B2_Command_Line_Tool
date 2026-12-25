@@ -275,9 +275,40 @@ jobs:
         shell: bash
         run: uv run nox -vs bundle
       - name: Install client for code signing with Software Trust Manager
-        uses: digicert/ssm-code-signing@9476ceec3ea1c63298d4403b983e1ccf2556ff4c # v1.1.0
-        env:
-          FORCE_DOWNLOAD_TOOLS: 'true'
+        # actions-governance: replaced the archived digicert/ssm-code-signing action; remove after a real run verifies it
+        # uses: digicert/ssm-code-signing@9476ceec3ea1c63298d4403b983e1ccf2556ff4c # v1.1.0
+        # env:
+        #   FORCE_DOWNLOAD_TOOLS: 'true'
+        id: smtools
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = Join-Path $env:RUNNER_TEMP 'smtools-windows-x64.msi'
+          $installDir = Join-Path $env:RUNNER_TEMP 'smtools-windows-x64'
+          # The same unauthenticated endpoint the action downloaded from; curl fails on a short read.
+          curl.exe --fail --silent --show-error --retry 3 --output $msi `
+            'https://demo.one.digicert.com/signingmanager/api-ui/v1/releases/noauth/smtools-windows-x64.msi/download'
+          if ($LASTEXITCODE -ne 0) { throw "smtools download failed ($LASTEXITCODE)" }
+          Write-Output "smtools-windows-x64.msi SHA256: $((Get-FileHash -Algorithm SHA256 $msi).Hash)"
+          $signature = Get-AuthenticodeSignature -FilePath $msi
+          $signer = $signature.SignerCertificate
+          if ($signature.Status -ne 'Valid' -or $signer.GetNameInfo('SimpleName', $false) -ne 'DigiCert, Inc.') {
+            throw "smtools installer signature is $($signature.Status), signed by '$($signer.Subject)'"
+          }
+          Write-Output "Authenticode signer: $($signer.Subject) ($($signer.Thumbprint))"
+          $install = Start-Process msiexec.exe -Wait -PassThru -ArgumentList '/i', "`"$msi`"", '/quiet', "INSTALLDIR=`"$installDir`""
+          if ($install.ExitCode -ne 0) { throw "smtools installation failed ($($install.ExitCode))" }
+          $config = Join-Path $installDir 'pkcs11properties.cfg'
+          [IO.File]::WriteAllText($config, "name=signingmanager`r`nlibrary=$(Join-Path $installDir 'smpkcs11.dll')`r`nslotListIndex=0")
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "extractPath=$installDir", "PKCS11_CONFIG=$config"
+          Add-Content -Path $env:GITHUB_PATH -Value $installDir
+          $kits = 'C:\Program Files (x86)\Windows Kits\10\bin'
+          if (Test-Path $kits) {
+            $sdk = Get-ChildItem $kits -Directory | Where-Object Name -Match '^\d+(\.\d+){1,3}$' |
+              Sort-Object { [version]$_.Name } | Select-Object -Last 1
+            Write-Output "Using signtool from Windows SDK $($sdk.Name)"
+            Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $sdk.FullName 'x86')
+          }
       - name: Set up client authentication certificate
         id: client_cert
         run: |
