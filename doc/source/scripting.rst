@@ -119,6 +119,36 @@ report in `#1212 <https://github.com/Backblaze/B2_Command_Line_Tool/issues/1212>
 Such output can contain only a partial listing, and failure before listing begins
 can produce no JSON. Always check the exit status, even if stdout parses as JSON.
 
+Opt-in deletion confirmation
+----------------------------
+
+Set ``B2_REQUIRE_CONFIRMATION=1`` to require ``--yes`` for destructive commands.
+This setting is off by default. Unset, empty, ``0``, ``false``, ``no``, and ``off``
+disable it, ignoring case and surrounding whitespace. Other values enable it.
+Without this setting, commands behave as before. They still accept ``--yes``,
+which has no effect when confirmation is off.
+
+Confirmation covers these commands and their deprecated aliases:
+
+* ``rm`` and ``delete-file-version``.
+* ``sync --delete`` and ``sync --keep-days``.
+* ``bucket delete`` and ``key delete``.
+* ``file large unfinished cancel``.
+* ``replication delete`` and ``bucket notification-rule delete``.
+* ``file unhide``, which deletes a hide marker.
+
+``sync --keep-days`` can delete old file versions, so it also requires confirmation.
+Other sync modes do not require ``--yes``. ``--dry-run`` never requires ``--yes``
+for ``rm`` or ``sync``.
+
+When confirmation is enabled, a command without ``--yes`` refuses before changing
+data and exits with status 1. Its error names ``--yes`` and, where supported,
+``--dry-run``. The command never prompts for this confirmation, including without
+a terminal. Pass ``--yes`` after reviewing the command to allow deletion.
+
+This setting helps prevent mistakes. It is not access control. Use application
+keys without delete capabilities to restrict deletion permissions.
+
 Control characters
 ------------------
 

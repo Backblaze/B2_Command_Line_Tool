@@ -155,6 +155,7 @@ from b2._internal._cli.const import (
     B2_DESTINATION_SSE_C_KEY_ID_ENV_VAR,
     B2_ENVIRONMENT_ENV_VAR,
     B2_ESCAPE_CONTROL_CHARACTERS,
+    B2_REQUIRE_CONFIRMATION_ENV_VAR,
     B2_SOURCE_SSE_C_KEY_B64_ENV_VAR,
     B2_USER_AGENT_APPEND_ENV_VAR,
     CREATE_BUCKET_TYPES,
@@ -1242,6 +1243,43 @@ class Command(Described, metaclass=ABCMeta):
         return f'{self.__class__.__module__}.{self.__class__.__name__}'
 
 
+class DestructiveCommandMixin(Described):
+    """
+    Set ``B2_REQUIRE_CONFIRMATION=1`` to require ``--yes`` before deletion.
+    Confirmation is off by default. Unset, empty, ``0``, ``false``, ``no``, and
+    ``off`` disable it, ignoring case and surrounding whitespace.
+    Other values enable it. The command never prompts for confirmation.
+    ``--yes`` is always accepted and has no effect when confirmation is off.
+    """
+
+    @classmethod
+    def _setup_parser(cls, parser):
+        parser.add_argument(
+            '--yes',
+            action='store_true',
+            help='confirm deletion when B2_REQUIRE_CONFIRMATION is enabled (off by default)',
+        )
+        super()._setup_parser(parser)
+
+    def _requires_confirmation(self, args):
+        return True
+
+    def run(self, args):
+        dry_run = getattr(args, 'dry_run', False)
+        if (
+            os.environ.get(B2_REQUIRE_CONFIRMATION_ENV_VAR, '').strip().lower()
+            not in ('', '0', 'false', 'no', 'off')
+            and self._requires_confirmation(args)
+            and not args.yes
+            and not dry_run
+        ):
+            message = 'Deletion requires --yes because B2_REQUIRE_CONFIRMATION is enabled.'
+            if hasattr(args, 'dry_run'):
+                message += ' Use --dry-run to preview without changes.'
+            raise CommandError(message)
+        return super().run(args)
+
+
 class CmdReplacedByMixin:
     deprecated = True
     replaced_by_cmd: type[Command] | tuple[type[Command], ...]
@@ -1484,7 +1522,7 @@ class AccountAuthorizeBase(Command):
         return os.environ.get(B2_ENVIRONMENT_ENV_VAR)
 
 
-class FileLargeUnfinishedCancelBase(Command):
+class FileLargeUnfinishedCancelBase(DestructiveCommandMixin, Command):
     """
     When used with a b2id://fileId, cancels a large file upload.
     Cannot be used once the file is finished.  After finishing,
@@ -1498,6 +1536,8 @@ class FileLargeUnfinishedCancelBase(Command):
 
     - **listFiles** (if canceling unfinished large files in a bucket)
     - **writeFiles**
+
+    {DestructiveCommandMixin}
     """
 
     def _run(self, args):
@@ -1866,7 +1906,7 @@ class KeyCreateBase(Command):
         return 0
 
 
-class BucketDeleteBase(Command):
+class BucketDeleteBase(DestructiveCommandMixin, Command):
     """
     Delete the bucket with the given name. The bucket must be empty.
     Prints nothing on success.
@@ -1874,6 +1914,8 @@ class BucketDeleteBase(Command):
     Requires capability:
 
     - **deleteBuckets**
+
+    {DestructiveCommandMixin}
     """
 
     @classmethod
@@ -1887,7 +1929,7 @@ class BucketDeleteBase(Command):
         return 0
 
 
-class DeleteFileVersionBase(FileIdAndOptionalFileNameMixin, Command):
+class DeleteFileVersionBase(DestructiveCommandMixin, FileIdAndOptionalFileNameMixin, Command):
     """
     Permanently and irrevocably delete one version of a file.
 
@@ -1904,6 +1946,8 @@ class DeleteFileVersionBase(FileIdAndOptionalFileNameMixin, Command):
     and optionally:
 
     - **bypassGovernance**
+
+    {DestructiveCommandMixin}
     """
 
     @classmethod
@@ -1918,7 +1962,7 @@ class DeleteFileVersionBase(FileIdAndOptionalFileNameMixin, Command):
         return 0
 
 
-class KeyDeleteBase(Command):
+class KeyDeleteBase(DestructiveCommandMixin, Command):
     """
     Delete the specified application key by ID.
     Prints the deleted application key ID.
@@ -1926,6 +1970,8 @@ class KeyDeleteBase(Command):
     Requires capability:
 
     - **deleteKeys**
+
+    {DestructiveCommandMixin}
     """
 
     @classmethod
@@ -2407,7 +2453,7 @@ class HideFileBase(Command):
         return 0
 
 
-class FileUnhideBase(Command):
+class FileUnhideBase(DestructiveCommandMixin, Command):
     """
     Delete the "hide marker" for a given file.
 
@@ -2420,6 +2466,8 @@ class FileUnhideBase(Command):
     and optionally:
 
     - **bypassGovernance**
+
+    {DestructiveCommandMixin}
     """
 
     @classmethod
@@ -2870,7 +2918,7 @@ class Ls(B2IDOrB2URIMixin, BaseLs):
     ALLOW_ALL_BUCKETS = True
 
 
-class BaseRm(ThreadsMixin, AbstractLsCommand, metaclass=ABCMeta):
+class BaseRm(DestructiveCommandMixin, ThreadsMixin, AbstractLsCommand, metaclass=ABCMeta):
     """
     Remove a "folder" or a set of files matching a pattern.
 
@@ -2910,6 +2958,9 @@ class BaseRm(ThreadsMixin, AbstractLsCommand, metaclass=ABCMeta):
 
     Command returns 0 if all files were removed successfully and
     a value different from 0 if any file was left.
+
+    {DestructiveCommandMixin}
+    ``--dry-run`` never requires ``--yes``.
     """
 
     PROGRESS_REPORT_CLASS = ProgressReport
@@ -3149,6 +3200,7 @@ class FileUrlBase(Command):
 
 
 class Sync(
+    DestructiveCommandMixin,
     ThreadsMixin,
     DestinationSseMixin,
     SourceSseMixin,
@@ -3326,6 +3378,10 @@ class Sync(
     - **deleteFiles** (for ``--delete`` or ``--keep-days`` with a B2 destination)
 
     In b2v4 and later, reporter errors or warnings cause exit code 1.
+
+    {DestructiveCommandMixin}
+    For sync, confirmation applies only to ``--delete`` and ``--keep-days``.
+    ``--dry-run`` never requires ``--yes``.
     """
 
     DEFAULT_SYNC_THREADS = 10
@@ -3381,6 +3437,9 @@ class Sync(
         del_keep_group = parser.add_mutually_exclusive_group()
         add_normalized_argument(del_keep_group, '--delete', action='store_true')
         add_normalized_argument(del_keep_group, '--keep-days', type=float, metavar='DAYS')
+
+    def _requires_confirmation(self, args):
+        return args.delete or args.keep_days is not None
 
     def _run(self, args):
         policies_manager = self.get_policies_manager_from_args(args)
@@ -4267,7 +4326,7 @@ class ReplicationRuleChanger(Command, metaclass=ABCMeta):
         pass
 
 
-class ReplicationDeleteBase(ReplicationRuleChanger):
+class ReplicationDeleteBase(DestructiveCommandMixin, ReplicationRuleChanger):
     """
     Delete a replication rule
 
@@ -4275,6 +4334,8 @@ class ReplicationDeleteBase(ReplicationRuleChanger):
 
     - **readReplications**
     - **writeReplications**
+
+    {DestructiveCommandMixin}
     """
 
     @classmethod
@@ -5142,7 +5203,7 @@ class BucketNotificationRuleDisable(BucketNotificationRuleUpdateBase):
 
 
 @BucketNotificationRuleBase.subcommands_registry.register
-class BucketNotificationRuleDelete(Command):
+class BucketNotificationRuleDelete(DestructiveCommandMixin, Command):
     """
     Allows deleting bucket notification rule of the given bucket.
 
@@ -5150,6 +5211,8 @@ class BucketNotificationRuleDelete(Command):
 
     - **readBucketNotifications**
     - **writeBucketNotifications**
+
+    {DestructiveCommandMixin}
     """
 
     COMMAND_NAME = 'delete'
@@ -5733,6 +5796,8 @@ class CancelAllUnfinishedLargeFiles(
 
     - **listFiles**
     - **writeFiles**
+
+    {DestructiveCommandMixin}
     """
 
     replaced_by_cmd = (File, FileLarge, FileLargeUnfinished, FileLargeUnfinishedCancel)
@@ -5748,6 +5813,8 @@ class CancelLargeFile(CmdReplacedByMixin, B2URIFileIDArgMixin, FileLargeUnfinish
     Requires capability:
 
     - **writeFiles**
+
+    {DestructiveCommandMixin}
     """
 
     replaced_by_cmd = (File, FileLarge, FileLargeUnfinished, FileLargeUnfinishedCancel)

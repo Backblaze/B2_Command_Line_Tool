@@ -1,0 +1,3 @@
+kind: Added
+body: Add opt-in deletion confirmation with B2_REQUIRE_CONFIRMATION and --yes for destructive commands.
+time: 2026-12-25T11:35:45.651621-06:00
