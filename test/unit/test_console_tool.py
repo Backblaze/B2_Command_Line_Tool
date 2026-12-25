@@ -31,7 +31,7 @@ from b2sdk.v3 import (
     UploadSourceBytes,
     fix_windows_path_limit,
 )
-from b2sdk.v3.exception import Conflict  # Any error for testing fast-fail of the rm command.
+from b2sdk.v3.exception import Conflict, DuplicateBucketName
 from b2sdk.version import VERSION as b2sdk_version
 from more_itertools import one
 
@@ -394,6 +394,125 @@ class TestConsoleTool(BaseConsoleToolTest):
             'WARNING: `create-bucket` command is deprecated. Use `bucket create` instead.\n',
             0,
         )
+
+    def test_create_bucket_if_not_exists_returns_same_id(self):
+        self._authorize_account()
+        events = []
+        create_bucket = self.b2_api.create_bucket
+        list_buckets = self.b2_api.list_buckets
+
+        def create(*args, **kwargs):
+            events.append('create')
+            return create_bucket(*args, **kwargs)
+
+        def lookup(*args, **kwargs):
+            events.append('lookup')
+            return list_buckets(*args, **kwargs)
+
+        with (
+            mock.patch.object(self.b2_api, 'create_bucket', side_effect=create),
+            mock.patch.object(self.b2_api, 'list_buckets', side_effect=lookup) as lookup_mock,
+        ):
+            args = ['bucket', 'create', '--if-not-exists', 'my-bucket', 'allPrivate']
+            self._run_command(args, 'bucket_0\n', '', 0)
+            self._run_command(args, 'bucket_0\n', '', 0)
+
+        self.assertEqual(['create', 'create', 'lookup'], events)
+        lookup_mock.assert_called_once_with(bucket_name='my-bucket')
+        self.assertEqual(1, len(self.raw_api.bucket_name_to_bucket))
+
+    def test_create_bucket_if_not_exists_warns_when_settings_not_applied(self):
+        self._authorize_account()
+        self._run_command(['bucket', 'create', 'my-bucket', 'allPrivate'], 'bucket_0\n')
+        rule = json.dumps(
+            {'daysFromHidingToDeleting': 1, 'daysFromUploadingToHiding': None, 'fileNamePrefix': ''}
+        )
+        self._run_command(
+            [
+                'bucket',
+                'create',
+                '--if-not-exists',
+                'my-bucket',
+                'allPrivate',
+                '--lifecycle-rule',
+                rule,
+            ],
+            'bucket_0\n',
+            'WARNING: Bucket already exists; creation settings were not applied.\n',
+        )
+        self.assertEqual([], self.raw_api.bucket_name_to_bucket['my-bucket'].lifecycle_rules)
+
+    def test_create_bucket_if_not_exists_rejects_different_type_without_settings_warning(self):
+        self._authorize_account()
+        self._run_command(['bucket', 'create', 'my-bucket', 'allPublic'], 'bucket_0\n')
+        rule = json.dumps(
+            {'daysFromHidingToDeleting': 1, 'daysFromUploadingToHiding': None, 'fileNamePrefix': ''}
+        )
+        self._run_command(
+            [
+                'bucket',
+                'create',
+                '--if-not-exists',
+                'my-bucket',
+                'allPrivate',
+                '--lifecycle-rule',
+                rule,
+            ],
+            '',
+            'ERROR: Requested bucket type allPrivate does not match existing bucket type allPublic.\n',
+            1,
+        )
+        bucket = self.raw_api.bucket_name_to_bucket['my-bucket']
+        self.assertEqual('allPublic', bucket.bucket_type)
+        self.assertEqual([], bucket.lifecycle_rules)
+
+    def test_create_bucket_if_not_exists_other_account_keeps_duplicate_error(self):
+        self._authorize_account()
+        with (
+            mock.patch.object(
+                self.b2_api, 'create_bucket', side_effect=DuplicateBucketName('their-bucket')
+            ) as create_mock,
+            mock.patch.object(self.b2_api, 'list_buckets', return_value=[]) as lookup_mock,
+        ):
+            self._run_command(
+                ['bucket', 'create', '--if-not-exists', 'their-bucket', 'allPrivate'],
+                '',
+                'ERROR: Bucket name is already in use: their-bucket\n',
+                1,
+            )
+        create_mock.assert_called_once()
+        lookup_mock.assert_called_once_with(bucket_name='their-bucket')
+
+    def test_create_bucket_if_not_exists_lookup_failure_keeps_duplicate_error(self):
+        self._authorize_account()
+        with (
+            mock.patch.object(
+                self.b2_api, 'create_bucket', side_effect=DuplicateBucketName('my-bucket')
+            ) as create_mock,
+            mock.patch.object(
+                self.b2_api, 'list_buckets', side_effect=Conflict('lookup unavailable')
+            ) as lookup_mock,
+        ):
+            self._run_command(
+                ['bucket', 'create', '--if-not-exists', 'my-bucket', 'allPrivate'],
+                '',
+                'ERROR: Bucket name is already in use: my-bucket\n',
+                1,
+            )
+        create_mock.assert_called_once()
+        lookup_mock.assert_called_once_with(bucket_name='my-bucket')
+
+    def test_create_bucket_without_if_not_exists_keeps_duplicate_error(self):
+        self._authorize_account()
+        self._run_command(['bucket', 'create', 'my-bucket', 'allPrivate'], 'bucket_0\n')
+        with mock.patch.object(self.b2_api, 'list_buckets') as lookup_mock:
+            self._run_command(
+                ['bucket', 'create', 'my-bucket', 'allPrivate'],
+                '',
+                'ERROR: Bucket name is already in use: my-bucket\n',
+                1,
+            )
+        lookup_mock.assert_not_called()
 
     def test_quiet_bucket_create_prints_only_bucket_id(self):
         self._authorize_account()
