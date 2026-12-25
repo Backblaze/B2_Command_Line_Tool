@@ -166,6 +166,32 @@ def file_name(bucket) -> str:
     yield file_.file_name
 
 
+@pytest.fixture
+def bucket_factory(bucket_manager):
+    """
+    Create buckets on demand and delete them after the test.
+
+    The returned callable takes the arguments of `BucketManager.create_bucket`, for example
+    `bucket_factory(bucket_type='allPrivate', is_file_lock_enabled=True)`, and returns the bucket.
+    """
+    created_buckets = []
+
+    def create_bucket(**kwargs):
+        bucket = bucket_manager.create_bucket(**kwargs)
+        created_buckets.append(bucket)
+        return bucket
+
+    yield create_bucket
+    errors = []
+    for bucket in reversed(created_buckets):
+        try:
+            bucket_manager.clean_bucket(bucket)
+        except Exception as error:
+            errors.append(error)
+    if errors:
+        raise errors[0]
+
+
 @pytest.fixture(scope='function')  # , autouse=True)
 def debug_print_buckets(bucket_manager):
     print('-' * 30)
@@ -278,7 +304,7 @@ def schedule_bucket_cleanup(global_b2_tool):
     Explicitly ask for buckets cleanup after the test
 
     This should be only used when testing `bucket create` command;
-    otherwise use `b2sdk.v3.testing.IntegrationTestBase.create_bucket()`.
+    otherwise use the `bucket_factory` fixture or `b2sdk.v3.testing.IntegrationTestBase.create_bucket()`.
     """
     buckets_to_clean = {}
 

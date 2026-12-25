@@ -1,0 +1,3 @@
+kind: Infrastructure
+body: Add a `bucket_factory` fixture to the integration tests that creates buckets on demand, with custom parameters, and deletes them after the test.
+time: 2026-12-10T22:13:49.924943+01:00
