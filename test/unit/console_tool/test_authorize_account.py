@@ -7,6 +7,7 @@
 # License https://www.backblaze.com/using_b2_code.html
 #
 ######################################################################
+import io
 from unittest import mock
 
 import pytest
@@ -186,3 +187,70 @@ def test_authorize_account_prints_account_info(b2_cli):
         expected_status=0,
         expected_json_in_stdout=expected_json,
     )
+
+
+@pytest.mark.parametrize('missing', ['id', 'key'])
+@pytest.mark.parametrize('no_input', [False, True])
+def test_authorize_missing_credential_at_eof(b2_cli, monkeypatch, missing, no_input):
+    monkeypatch.delenv(B2_APPLICATION_KEY_ID_ENV_VAR, raising=False)
+    monkeypatch.delenv(B2_APPLICATION_KEY_ENV_VAR, raising=False)
+    if missing == 'id':
+        monkeypatch.setenv(B2_APPLICATION_KEY_ENV_VAR, b2_cli.master_key)
+    else:
+        monkeypatch.setenv(B2_APPLICATION_KEY_ID_ENV_VAR, b2_cli.account_id)
+
+    with (
+        mock.patch('builtins.input', side_effect=EOFError) as input_mock,
+        mock.patch('getpass.getpass', side_effect=EOFError) as getpass_mock,
+    ):
+        b2_cli._run_command(
+            ['account', 'authorize', *(['--no-input'] if no_input else [])],
+            '',
+            'ERROR: provide B2_APPLICATION_KEY_ID and B2_APPLICATION_KEY environment variables.\n',
+            1,
+        )
+        if no_input:
+            input_mock.assert_not_called()
+            getpass_mock.assert_not_called()
+        elif missing == 'id':
+            input_mock.assert_called_once()
+            getpass_mock.assert_not_called()
+        else:
+            input_mock.assert_not_called()
+            getpass_mock.assert_called_once()
+
+
+@pytest.mark.parametrize('no_input', [False, True])
+def test_authorize_with_complete_environment_does_not_prompt(b2_cli, monkeypatch, no_input):
+    monkeypatch.setenv(B2_APPLICATION_KEY_ID_ENV_VAR, b2_cli.account_id)
+    monkeypatch.setenv(B2_APPLICATION_KEY_ENV_VAR, b2_cli.master_key)
+    with (
+        mock.patch('builtins.input', side_effect=AssertionError('unexpected prompt')),
+        mock.patch('getpass.getpass', side_effect=AssertionError('unexpected prompt')),
+    ):
+        b2_cli._run_command(
+            ['account', 'authorize', *(['--no-input'] if no_input else [])], None, '', 0
+        )
+    assert b2_cli.account_info.get_account_auth_token() is not None
+
+
+def test_authorize_prompts_for_credentials(b2_cli, monkeypatch):
+    monkeypatch.delenv(B2_APPLICATION_KEY_ID_ENV_VAR, raising=False)
+    monkeypatch.delenv(B2_APPLICATION_KEY_ENV_VAR, raising=False)
+    with (
+        mock.patch('builtins.input', return_value=b2_cli.account_id) as input_mock,
+        mock.patch('getpass.getpass', return_value=b2_cli.master_key) as getpass_mock,
+    ):
+        b2_cli._run_command(['account', 'authorize'], None, '', 0)
+    input_mock.assert_called_once()
+    getpass_mock.assert_called_once()
+    assert b2_cli.account_info.get_account_auth_token() is not None
+
+
+def test_authorize_piped_credentials(b2_cli, monkeypatch):
+    monkeypatch.delenv(B2_APPLICATION_KEY_ID_ENV_VAR, raising=False)
+    monkeypatch.delenv(B2_APPLICATION_KEY_ENV_VAR, raising=False)
+    monkeypatch.setattr('sys.stdin', io.StringIO(f'{b2_cli.account_id}\n{b2_cli.master_key}\n'))
+    with mock.patch('getpass.os.open', side_effect=OSError):
+        b2_cli._run_command(['account', 'authorize'], None, '', 0)
+    assert b2_cli.account_info.get_account_auth_token() is not None
